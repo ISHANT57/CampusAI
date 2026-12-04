@@ -1,81 +1,182 @@
-# CampusBrain AI
+# CampusBrain
 
-Multi-tenant RAG platform that lets institutions upload documents and get natural-language, **cited** answers over them. First customer: Sitare University. Domain-agnostic by design.
+A multi-tenant RAG (retrieval-augmented generation) platform. Institutions upload their documents, and visitors ask questions in plain language and get answers that cite the exact document and page they came from.
 
-Planning docs: [PRD](prd.md) · [Architecture](Articheture.md) · [Roadmap](Roadmap.md) · [Development Strategy](DEVELOPMENT_STRATEGY.md)
+**Live:** [campus-brain-inky.vercel.app](https://campus-brain-inky.vercel.app) (the "Ask Sitare" chatbot for Sitare University)
 
-## Status
+![CI](https://github.com/ISHANT57/CampusBrain/actions/workflows/ci.yml/badge.svg)
+![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
+![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)
+![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)
 
-Working MVP. Upload a document → it is extracted (with OCR for scans), chunked, embedded and indexed in the background → ask questions in the browser and get answers that cite the exact document and page.
+## Overview
 
-**Built:** multi-format ingestion (PDF/DOCX/PPTX/XLSX/CSV/MD/TXT/images), background processing, BGE-M3 embeddings, per-organization Qdrant collections, hybrid retrieval (semantic + BM25 fused with RRF), citation-enforced answers with a no-evidence refusal, JWT auth with role-based access, per-user rate limiting, durable multi-turn chat, and a React UI.
+College information lives in scattered PDFs, slide decks and spreadsheets, and students end up hunting through them for one answer. CampusBrain ingests those files (with OCR for scanned pages), indexes them per organization, and answers questions using hybrid retrieval (vector + keyword search) and a Gemini model. Every answer cites its sources, and if nothing relevant is retrieved the system refuses instead of guessing. Each organization's documents live in their own vector collection, so tenants never see each other's content.
 
-**Not built yet:** reranking (dropped deliberately — see the decision record in `DEVELOPMENT_STRATEGY.md`), streaming responses, admin/analytics panels, malware scanning, evaluation harness, production deployment.
+## Features
 
-## Running it
+- **Cited answers.** Responses carry numbered citations (document, page, excerpt). Only sources the answer actually cites are returned, and markers are renumbered to stay contiguous.
+- **No-evidence refusal.** If the best semantic match falls below a relevance threshold, the model is not asked to answer.
+- **Grounding data per answer.** Each response includes the measured basis: best similarity score, chunks retrieved vs. cited, and whether it refused.
+- **Hybrid retrieval.** Qdrant vector search and Postgres full-text search fused with Reciprocal Rank Fusion, with optional cross-encoder reranking (Jina).
+- **Multi-format ingestion.** PDF, DOCX/DOC, PPTX/PPT, XLSX/XLS, CSV, Markdown, TXT, JSON, HTML and XML. PDF pages with no usable text layer (scans) go through PaddleOCR. Uploads are validated by sniffed MIME type, not just extension.
+- **Durable background ingestion.** A Postgres-backed job queue with retries, backoff and recovery of stale jobs, run by an in-process worker.
+- **Streaming chat.** Answers stream over Server-Sent Events. The public chat needs no account. Conversation history is kept in the browser.
+- **Multi-tenant.** Each organization gets its own chat URL (`/sitare`, `/goqii`) and its own Qdrant collection.
+- **Admin side.** JWT login with admin / super-admin roles and a document upload page, plus admin-only API endpoints for the audit log, token usage with estimated cost per organization, and answer-quality trace stats.
+- **Service API key.** A read-only `X-API-Key` credential for machine clients, accepted only on `POST /api/v1/search`.
+- **Operational basics.** Per-route rate limits, a basic prompt-injection filter on retrieved text, structured JSON logs with request IDs, liveness/readiness probes, a `/metrics` endpoint, and an optional Redis cache for query embeddings.
+- **Frontend.** Command palette, keyboard shortcuts, light/dark theme, installable as a PWA.
 
-Requires Docker. Everything runs from one Compose file.
+## Tech stack
+
+- **Backend:** Python 3.12, FastAPI, SQLAlchemy, Alembic, Pydantic Settings, SlowAPI
+- **Retrieval and AI:** Gemini (embeddings and answer generation), Qdrant, Postgres full-text search, Jina reranker (optional), LangChain text splitters
+- **Document processing:** PyMuPDF, unstructured, PaddleOCR, python-magic
+- **Data and storage:** PostgreSQL (Neon in production), Qdrant (Qdrant Cloud in production), Supabase Storage (S3 API via boto3), Upstash Redis (optional)
+- **Frontend:** React 18, TypeScript, Vite, Tailwind CSS, Radix UI, react-markdown
+- **Infra:** Docker Compose for local dev, Render (backend) + Vercel (frontend), GitHub Actions CI
+
+## How it works
+
+```mermaid
+flowchart LR
+    subgraph Ingestion
+        U[Admin upload or tools/ingest.py] --> S[(Supabase Storage)]
+        U --> Q[Postgres job queue]
+        Q --> X[Extract + OCR] --> C[Chunk] --> E[Gemini embeddings]
+        E --> V[(Qdrant, one collection per org)]
+        C --> P[(Postgres chunks + full-text index)]
+    end
+    subgraph Query
+        A[Question] --> H[Hybrid search: vector + keyword, RRF]
+        V --> H
+        P --> H
+        H --> R[Optional rerank] --> G{Relevant enough?}
+        G -- no --> N[Refuse]
+        G -- yes --> L[Gemini answer with citations] --> O[SSE stream to the browser]
+    end
+```
+
+The public chat endpoints (`/api/v1/chat/...`) resolve the organization from the URL slug and need no login. Uploads, document access and `/search` take the organization from a verified admin JWT (or the service API key), never from the URL.
+
+### Related project
+
+[CampusAgent](https://github.com/ISHANT57/CampusAgent) ([live](https://campus-agent-six.vercel.app)) is an agent built on top of CampusBrain. Its `knowledge_search` tool calls CampusBrain's `POST /api/v1/search` with the read-only service API key.
+
+## Getting started
+
+### Prerequisites
+
+- Docker with Docker Compose
+- A [Gemini API key](https://aistudio.google.com/apikey) (embeddings and answers)
+- A Supabase project with a private Storage bucket named `documents` and an S3 access key. There is no local object-storage container; dev uses Supabase too.
+
+### 1. Configure
 
 ```bash
-cp .env.example .env          # then set OPENROUTER_API_KEY (see below)
+cp .env.example .env
+```
+
+Then fill in at least `GEMINI_API_KEY` and the `STORAGE_*` values. The other values in `.env.example` have working dev defaults.
+
+### 2. Start the stack
+
+```bash
 docker compose -f docker/docker-compose.yml --env-file .env up -d --build
 ```
 
-Then open **http://localhost:5173**.
+| Service | URL |
+| --- | --- |
+| Frontend | http://localhost:5173 |
+| Backend API | http://localhost:8000 (Swagger UI at `/docs`) |
+| Qdrant | http://localhost:6333/dashboard |
+| Postgres | localhost:5432 |
 
-| Service | URL | Notes |
-| --- | --- | --- |
-| Frontend | http://localhost:5173 | the app |
-| API docs | http://localhost:8000/docs | interactive Swagger UI |
-| MinIO console | http://localhost:9001 | browse uploaded files |
-| Qdrant | http://localhost:6333/dashboard | inspect vectors |
-
-**Required config:** `OPENROUTER_API_KEY` in `.env` — get one at https://openrouter.ai/keys. `LLM_MODEL` defaults to a free-tier model; free tiers throttle, so an occasional request may need a retry. Everything else in `.env.example` has working dev defaults.
-
-### First run
-
-There are no users until you make one. Register at `/register` — public self-registration always creates a **Student** (Students can ask questions but not upload). To create a Faculty/Admin account, insert one directly:
+### 3. Migrate, set up the organization, create an admin
 
 ```bash
-docker compose -f docker/docker-compose.yml --env-file .env exec backend python -c "
-from app.core.database import SessionLocal
-from app.core.security import hash_password
-from app.models.user import User, UserRole
-db = SessionLocal()
-db.add(User(org_id=1, email='admin@yourcollege.edu',
-            hashed_password=hash_password('changeme'), role=UserRole.ADMIN))
-db.commit()"
+# Apply database migrations (the dev container does not run them on start)
+docker compose -f docker/docker-compose.yml --env-file .env exec backend alembic upgrade head
+
+# The migrations seed organization 1 with slug "default", but the frontend and
+# the un-suffixed /chat route use the slug "sitare" (see frontend/src/orgs.ts).
+# Point organization 1 at that slug:
+docker compose -f docker/docker-compose.yml --env-file .env exec postgres \
+  psql -U campusbrain -d campusbrain -c "UPDATE organizations SET slug='sitare' WHERE id=1;"
+
+# Create an admin account (password must be at least 12 characters; you will be prompted)
+docker compose -f docker/docker-compose.yml --env-file .env exec backend \
+  python scripts/create_admin.py --email you@example.edu
 ```
 
-An organization with `id=1` must exist first; `app/services/org_service.py::create_organization` creates one *and* provisions its Qdrant collection.
+There is no public sign-up. Students use the chat without an account, and admin accounts are created only with `scripts/create_admin.py`.
 
-### Running on GitHub Codespaces
+### 4. Add documents
 
-Same command, with two Codespaces-specific gotchas:
+Either log in at http://localhost:5173/admin/login and upload files, or bulk-load the sample corpus in `resources/`:
 
-1. Containers do **not** restart automatically when a Codespace resumes — re-run the `up -d` command above.
-2. Forwarded ports revert to **private** on restart, which makes them return 404 in the browser. Set ports 5173 and 8000 to *Public* in the **Ports** tab (or `gh codespace ports visibility 5173:public 8000:public -c <codespace-name>`).
+```bash
+docker compose -f docker/docker-compose.yml --env-file .env exec backend python /tools/ingest.py /resources
+```
 
-## Tests
+Then open http://localhost:5173 and ask a question.
+
+### Environment variables
+
+| Variable | Required | Purpose |
+| --- | --- | --- |
+| `JWT_SECRET_KEY` | yes | Signs admin session tokens |
+| `STORAGE_ENDPOINT`, `STORAGE_REGION`, `STORAGE_ACCESS_KEY`, `STORAGE_SECRET_KEY` | yes | Supabase Storage S3 credentials |
+| `STORAGE_BUCKET_NAME` | no | Bucket name (default `documents`) |
+| `GEMINI_API_KEY` | yes, in practice | Embeddings and answer generation |
+| `GEMINI_LLM_MODEL` | no | Override the default Gemini answer model |
+| `EMBEDDING_MODEL`, `EMBEDDING_DIM` | no | Embedding model and vector size (changing the size recreates collections) |
+| `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `POSTGRES_PORT` | dev | Local Postgres |
+| `DATABASE_URL` | prod | Full Postgres URL (e.g. Neon); takes priority over `POSTGRES_*` |
+| `QDRANT_PORT` | dev | Host port for local Qdrant |
+| `QDRANT_URL`, `QDRANT_API_KEY` | prod | Qdrant Cloud; take priority over `QDRANT_HOST` / `QDRANT_INTERNAL_PORT` |
+| `CORS_ALLOWED_ORIGINS` | prod | Comma-separated allowed origins (`*` is for dev only) |
+| `JWT_ALGORITHM`, `JWT_EXPIRE_MINUTES` | no | Token settings (defaults `HS256`, `60`) |
+| `SERVICE_API_KEY`, `SERVICE_API_KEY_ORG_ID` | no | Read-only machine credential for `POST /api/v1/search` |
+| `JINA_API_KEY`, `RERANK_MODEL` | no | Enables reranking; without it, fused RRF order is used |
+| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | no | Query-embedding cache; disabled when unset |
+| `OPENROUTER_API_KEY`, `LLM_MODEL` | no | Only used if the LLM provider is switched back to OpenRouter |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | no | Read by `backend/scripts/render-start.sh` to bootstrap an admin on boot |
+| `VITE_API_BASE_URL` | prod (frontend) | Backend URL for the deployed frontend; in dev, Vite proxies `/api` |
+
+See `.env.example` and `.env.production.example` for the full annotated lists.
+
+### Tests
 
 ```bash
 docker compose -f docker/docker-compose.yml --env-file .env exec backend python -m pytest tests/ -v
 ```
 
-`backend/tests/test_security.py` covers the security regressions found during development (privilege escalation, path traversal, 401-vs-403, and cross-user chat access), plus RBAC and file-type validation. Each test names the attack it prevents.
+CI (`.github/workflows/ci.yml`) runs `ruff`, migrations against a fresh Postgres, the subset of tests that need no Qdrant or object storage, and the frontend type check and build (`npm run build`).
 
-## Structure
+### Deployment
+
+Production runs the backend on Render (`sh scripts/render-start.sh`, which runs migrations and starts uvicorn) and the frontend on Vercel. See [DEPLOYMENT.md](DEPLOYMENT.md). `docker/docker-compose.prod.yml` is a documented self-hosted alternative; see [docker/README.md](docker/README.md).
+
+## Project structure
 
 ```
-backend/    FastAPI app — api/ services/ repositories/ models/ infrastructure/ workers/
-frontend/   React + TypeScript (Vite)
-docker/     Compose file and service config
-resources/  Sample corpus used for testing retrieval
+backend/
+  app/
+    api/v1/          FastAPI routers: auth, chat, documents, search, audit, usage, evaluation
+    core/            config, database, auth/security, rate limiting, observability, metrics
+    infrastructure/  Gemini/OpenRouter providers, Qdrant, storage, reranker, cache
+    services/        RAG, retrieval, extraction, chunking, ingestion queue, guardrails
+    models/ schemas/ repositories/
+  alembic/           database migrations
+  scripts/           create_admin.py, render-start.sh
+  tests/
+frontend/src/        React app: public chat (/:orgSlug) and admin (/admin)
+docker/              Compose files (dev + self-hosted prod) and nginx config
+tools/               ingest.py (bulk-load a folder of documents)
+resources/           sample corpus used for testing retrieval
 ```
 
-Database migrations are Alembic (`backend/alembic/`) and run automatically as part of the
-documented setup only if you invoke them — after a schema change run:
-
-```bash
-docker compose -f docker/docker-compose.yml --env-file .env exec backend alembic upgrade head
-```
+Design and planning docs are in the repo root: [PRD](prd.md), [Architecture](Articheture.md), [Documentation](DOCUMENTATION.md), [Diagrams](DIAGRAMS.md), [Roadmap](Roadmap.md), [Engineering roadmap](ENGINEERING_ROADMAP.md), [Development strategy](DEVELOPMENT_STRATEGY.md), [Operations runbook](OPERATIONS_RUNBOOK.md).
