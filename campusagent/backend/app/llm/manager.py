@@ -141,13 +141,10 @@ def build_provider(
     # SSRF guard. A custom base URL means WE make a server-side request to a
     # URL the user chose — see url_guard for why that is the sharpest risk in
     # this design.
+    allow_loopback = bool(entry.get("requires_loopback", False) and settings.byok_allow_loopback)
     if base_url or entry.get("allows_custom_base_url"):
         try:
-            validate_provider_url(
-                resolved_base,
-                allow_loopback=entry.get("requires_loopback", False)
-                and settings.byok_allow_loopback,
-            )
+            validate_provider_url(resolved_base, allow_loopback=allow_loopback)
         except UnsafeProviderURL as e:
             raise NoProviderAvailable(str(e), reason="unsafe_base_url") from e
 
@@ -166,6 +163,7 @@ def build_provider(
             auth=entry.get("auth", "bearer"),
             timeout=settings.llm_timeout,
             max_output_tokens=settings.llm_max_output_tokens,
+            allow_loopback=allow_loopback,
         )
     if adapter == "anthropic":
         return AnthropicProvider(

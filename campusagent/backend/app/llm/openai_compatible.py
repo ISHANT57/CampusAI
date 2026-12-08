@@ -20,6 +20,7 @@ from typing import Any
 
 import httpx
 
+from app.core.net_guard import is_non_public, pinned_client
 from app.llm.base import (
     Completion,
     LLMParseError,
@@ -78,6 +79,7 @@ class OpenAICompatibleProvider:
         timeout: float = 90.0,
         max_output_tokens: int = 1024,
         extra_headers: dict[str, str] | None = None,
+        allow_loopback: bool = False,
     ):
         self.name = name
         self.model = model
@@ -88,7 +90,10 @@ class OpenAICompatibleProvider:
         self.max_output_tokens = max_output_tokens
         self.extra_headers = extra_headers or {}
         # One client per provider instance, reused across the ~3 calls of a run.
-        self._client = httpx.Client(timeout=timeout)
+        # Pinned (core/net_guard.py): base_url can be user-supplied, and the
+        # SSRF check in url_guard is only true if the connection dials the
+        # address that was checked -- not a second, rebound DNS answer.
+        self._client = pinned_client(timeout=timeout, allow_loopback=allow_loopback)
 
     # -- request ------------------------------------------------------------
 
@@ -248,6 +253,14 @@ class OpenAICompatibleProvider:
                 f"{self.name} timed out after {self.timeout}s", provider=self.name, model=self.model
             ) from e
         except httpx.HTTPError as e:
+            if is_non_public(e):
+                # Permanent: retrying a URL that resolves inside the network
+                # must not be attempted again.
+                raise LLMPermanentError(
+                    f"{self.name}: the base URL now resolves to a non-public address; "
+                    "the request was not sent.",
+                    provider=self.name, model=self.model,
+                ) from e
             raise LLMTransientError(
                 f"{self.name} network error: {type(e).__name__}",
                 provider=self.name, model=self.model,
