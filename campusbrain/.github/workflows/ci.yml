@@ -123,7 +123,8 @@ jobs:
             tests/test_usage_service.py \
             tests/test_service_api_key.py \
             tests/test_redis_usage_boundary.py \
-            tests/test_eval_service.py \n            tests/test_vector_store_safety.py
+            tests/test_eval_service.py \
+            tests/test_vector_store_safety.py
 
   frontend:
     name: Frontend (types, build)
