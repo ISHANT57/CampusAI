@@ -59,7 +59,13 @@ def seeded_doc():
         org_id=1, filename=f"seeded-{uuid.uuid4().hex[:6]}.txt", mime_type="text/plain",
         size_bytes=1, status=DocumentStatus.PROCESSED, storage_key=f"1/{uuid.uuid4()}.txt",
     )
-    db.add(doc)
+    # A second processed document (no chunks) so pagination has two to page
+    # through on an otherwise empty database.
+    second = Document(
+        org_id=1, filename=f"seeded-{uuid.uuid4().hex[:6]}-b.txt", mime_type="text/plain",
+        size_bytes=1, status=DocumentStatus.PROCESSED, storage_key=f"1/{uuid.uuid4()}.txt",
+    )
+    db.add_all([doc, second])
     db.flush()
     # 3 pages x 4 chunks x ~150 chars: far more than five retrieved chunks.
     for page in (1, 2, 3):
@@ -67,12 +73,12 @@ def seeded_doc():
             db.add(Chunk(document_id=doc.id, org_id=1, page_number=page, chunk_index=i,
                          text=f"Page {page} chunk {i}. " + "Scholarship policy text. " * 6))
     db.commit()
-    doc_id = doc.id
+    doc_id, second_id = doc.id, second.id
     db.close()
     yield doc_id
     db = SessionLocal()
     db.query(Chunk).filter(Chunk.document_id == doc_id).delete()
-    db.query(Document).filter(Document.id == doc_id).delete()
+    db.query(Document).filter(Document.id.in_([doc_id, second_id])).delete(synchronize_session=False)
     db.commit()
     db.close()
 
@@ -104,10 +110,9 @@ def test_list_returns_documents_and_a_total(client):
     assert body["total"] >= len(body["documents"])
 
 
-def test_list_is_paginated(client):
+def test_list_is_paginated(client, seeded_doc):
     first = client.get("/api/v1/documents?limit=1", headers=_auth()).json()
-    if first["total"] < 2:
-        pytest.skip("corpus too small to exercise pagination")
+    assert first["total"] >= 2
     second = client.get("/api/v1/documents?limit=1&offset=1", headers=_auth()).json()
     assert len(first["documents"]) == 1
     # `total` is the unpaginated count, so a caller can tell "that's everything"

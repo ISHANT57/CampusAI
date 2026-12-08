@@ -211,6 +211,40 @@ def _log_answer(
     )
 
 
+# P1-12: history is client-supplied (12 turns x 4,000 chars). Folding all of
+# it in made the retrieval query up to ~52 KB -- embedded per request on an
+# anonymous endpoint, and so diluted that the actual question barely
+# registered. Only the most recent user turns carry the follow-up's referent.
+RETRIEVAL_HISTORY_USER_TURNS = 2
+RETRIEVAL_HISTORY_MAX_CHARS = 600
+# The prompt keeps more context than retrieval, but still a bounded amount:
+# the newest turns that fit.
+PROMPT_HISTORY_MAX_CHARS = 8000
+
+
+def fold_history_into_query(question: str, history: list[dict] | None) -> str:
+    """The question, prefixed by the tail of the last few user turns."""
+    if not history:
+        return question
+    recent = [m["content"] for m in history if m["role"] == "user"][-RETRIEVAL_HISTORY_USER_TURNS:]
+    prior = " ".join(recent)[-RETRIEVAL_HISTORY_MAX_CHARS:]
+    return f"{prior} {question}".strip()
+
+
+def bound_history(history: list[dict] | None, max_chars: int = PROMPT_HISTORY_MAX_CHARS) -> list[dict] | None:
+    """The newest turns whose combined content fits in `max_chars`, in order."""
+    if not history:
+        return history
+    kept: list[dict] = []
+    used = 0
+    for turn in reversed(history):
+        used += len(turn["content"])
+        if used > max_chars:
+            break
+        kept.append(turn)
+    return list(reversed(kept))
+
+
 def _retrieve(
     db: Session, org_id: int, question: str, top_k: int, history: list[dict] | None,
 ) -> tuple[list[dict], float, bool, float, str]:
@@ -227,10 +261,7 @@ def _retrieve(
     # a dedicated LLM condensation call, and good enough for short follow-ups.
     # ponytail: naive concatenation, swap for query rewriting if follow-ups
     # start retrieving the wrong chunks.
-    retrieval_query = question
-    if history:
-        prior_user_turns = " ".join(m["content"] for m in history if m["role"] == "user")
-        retrieval_query = f"{prior_user_turns} {question}".strip()
+    retrieval_query = fold_history_into_query(question, history)
 
     t0 = time.perf_counter()
     hits = hybrid_search(db, org_id, retrieval_query, top_k)
@@ -264,7 +295,7 @@ def answer_question(
     # Sanitize retrieved text before it ever enters the prompt (M40).
     sanitized_hits = [{**hit, "text": sanitize_context(hit["text"])} for hit in hits]
 
-    prompt = build_rag_prompt(question, sanitized_hits, history=history)
+    prompt = build_rag_prompt(question, sanitized_hits, history=bound_history(history))
     t1 = time.perf_counter()
     result = get_llm_provider().generate(prompt)
     llm_ms = (time.perf_counter() - t1) * 1000
@@ -323,7 +354,7 @@ def stream_answer(
         return
 
     sanitized_hits = [{**hit, "text": sanitize_context(hit["text"])} for hit in hits]
-    prompt = build_rag_prompt(question, sanitized_hits, history=history)
+    prompt = build_rag_prompt(question, sanitized_hits, history=bound_history(history))
 
     t1 = time.perf_counter()
     ttft_ms: float | None = None
