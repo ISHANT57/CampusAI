@@ -5,9 +5,12 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 # pyrefly: ignore [missing-import]
 from fastapi.responses import StreamingResponse
 # pyrefly: ignore [missing-import]
+from fastapi.security import HTTPAuthorizationCredentials
+# pyrefly: ignore [missing-import]
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.dependencies import CHAT_PUBLIC, bearer_scheme, optional_user
 from app.core.rate_limit import limiter
 from app.models.organization import Organization
 from app.repositories.document_repository import DocumentRepository
@@ -29,8 +32,46 @@ router = APIRouter(prefix="/chat", tags=["chat"])
 DEFAULT_ORG_SLUG = "sitare"
 
 
+def _find_org(db: Session, slug: str) -> Organization:
+    org = db.query(Organization).filter(Organization.slug == slug).first()
+    if org is None:
+        raise _unknown_org(slug)
+    return org
+
+
+def _unknown_org(slug: str) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND, detail=f"Unknown organization '{slug}'"
+    )
+
+
+def _chat_org_id(
+    db: Session, slug: str, credentials: HTTPAuthorizationCredentials | None
+) -> int:
+    """Resolve the slug AND decide whether this caller may chat with it (M-06).
+
+    public         -> anyone.
+    authenticated  -> only a signed-in user whose org IS this org.
+
+    A caller who may not chat with a private org gets the SAME 404 as for a
+    slug that does not exist. A 401/403 would confirm that the private org
+    exists, which turns this endpoint into a tenant-enumeration oracle.
+    The one exception is a token that is sent but invalid or expired: that
+    raises 401 (see optional_user), because the client believes it is signed
+    in and needs to know it is not.
+    """
+    org = _find_org(db, slug)
+    if org.chat_visibility == CHAT_PUBLIC:
+        return org.id
+    user = optional_user(credentials, db)
+    if user is None or user.org_id != org.id:
+        raise _unknown_org(slug)
+    return org.id
+
+
 def _org_id(db: Session, slug: str) -> int:
-    """Slug -> org id, 404 on anything unknown.
+    """Slug -> org id, 404 on anything unknown. Resolution only, no
+    authorization: endpoints use _chat_org_id.
 
     The org is chosen by the caller (the URL path the visitor is on), which is
     only acceptable because every corpus reachable here is a public-facing
@@ -39,12 +80,7 @@ def _org_id(db: Session, slug: str) -> int:
     /search all continue to take org_id from a verified JWT, never from a
     path. Anything genuinely confidential must not be a chat corpus.
     """
-    org = db.query(Organization).filter(Organization.slug == slug).first()
-    if org is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail=f"Unknown organization '{slug}'"
-        )
-    return org.id
+    return _find_org(db, slug).id
 
 
 def _filename(doc_repo: DocumentRepository, document_id: int) -> str:
@@ -127,8 +163,13 @@ def _stream_events(db: Session, org_id: int, payload: ChatRequest):
 # per-browser session token issued on first load, keyed the same way.
 @router.post("", response_model=ChatResponse)
 @limiter.limit("120/minute")
-def chat(request: Request, payload: ChatRequest, db: Session = Depends(get_db)):
-    return _answer(db, _org_id(db, DEFAULT_ORG_SLUG), payload)
+def chat(
+    request: Request,
+    payload: ChatRequest,
+    db: Session = Depends(get_db),
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+):
+    return _answer(db, _chat_org_id(db, DEFAULT_ORG_SLUG, credentials), payload)
 
 
 # Registered BEFORE /{org_slug}: that route is a single-segment catch-all, so
@@ -139,23 +180,36 @@ def chat(request: Request, payload: ChatRequest, db: Session = Depends(get_db)):
 # same shape as DEFAULT_ORG_SLUG's.)
 @router.post("/stream")
 @limiter.limit("120/minute")
-def chat_stream(request: Request, payload: ChatRequest, db: Session = Depends(get_db)):
-    org_id = _org_id(db, DEFAULT_ORG_SLUG)  # resolved eagerly, so an unknown org still 404s immediately
+def chat_stream(
+    request: Request,
+    payload: ChatRequest,
+    db: Session = Depends(get_db),
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+):
+    org_id = _chat_org_id(db, DEFAULT_ORG_SLUG, credentials)  # resolved eagerly, so an unknown org still 404s immediately
     return StreamingResponse(_stream_events(db, org_id, payload), media_type="text/event-stream")
 
 
 @router.post("/stream/{org_slug}")
 @limiter.limit("120/minute")
 def chat_stream_for_org(
-    request: Request, org_slug: str, payload: ChatRequest, db: Session = Depends(get_db)
+    request: Request,
+    org_slug: str,
+    payload: ChatRequest,
+    db: Session = Depends(get_db),
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
 ):
-    org_id = _org_id(db, org_slug)
+    org_id = _chat_org_id(db, org_slug, credentials)
     return StreamingResponse(_stream_events(db, org_id, payload), media_type="text/event-stream")
 
 
 @router.post("/{org_slug}", response_model=ChatResponse)
 @limiter.limit("120/minute")
 def chat_for_org(
-    request: Request, org_slug: str, payload: ChatRequest, db: Session = Depends(get_db)
+    request: Request,
+    org_slug: str,
+    payload: ChatRequest,
+    db: Session = Depends(get_db),
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
 ):
-    return _answer(db, _org_id(db, org_slug), payload)
+    return _answer(db, _chat_org_id(db, org_slug, credentials), payload)

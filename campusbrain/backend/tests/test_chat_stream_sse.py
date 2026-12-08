@@ -101,7 +101,7 @@ def test_slash_stream_routes_to_the_sse_handler_not_the_org_slug_catch_all(monke
     org_slug="stream", and FastAPI resolves in registration order. If
     chat_stream / chat_stream_for_org ever get moved after chat_for_org in
     the file, this starts returning a JSON ChatResponse instead of SSE."""
-    monkeypatch.setattr(chat_module, "_org_id", lambda db, slug: 1)
+    monkeypatch.setattr(chat_module, "_chat_org_id", lambda db, slug, credentials: 1)
     monkeypatch.setattr(chat_module, "stream_answer", _fake_stream_answer)
     monkeypatch.setattr(chat_module, "DocumentRepository", _StubDocRepo)
 

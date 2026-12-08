@@ -13,9 +13,28 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.observability import tenant_id_var, user_id_var
 from app.core.security import decode_access_token
+from app.models.organization import Organization
 from app.models.user import User, UserRole
 
 _bearer_scheme = HTTPBearer(auto_error=False)
+bearer_scheme = _bearer_scheme  # public name for routers that need optional auth
+
+CHAT_PUBLIC = "public"
+CHAT_AUTHENTICATED = "authenticated"
+
+
+def optional_user(
+    credentials: HTTPAuthorizationCredentials | None, db: Session
+) -> User | None:
+    """The signed-in user, or None when no bearer token was sent.
+
+    A token that IS sent but is invalid or expired still raises 401: a client
+    that thinks it is logged in should be told it is not, rather than silently
+    downgraded to anonymous.
+    """
+    if credentials is None:
+        return None
+    return get_current_user(credentials, db)
 
 
 def get_current_user(
@@ -91,8 +110,22 @@ def require_search_access(
         # comparison stops at the first differing byte, so response latency
         # correlates with how many leading characters are correct.
         if secrets.compare_digest(x_api_key, settings.service_api_key):
-            tenant_id_var.set(settings.service_api_key_org_id)  # user_id stays None: a machine caller has no user row
-            return SearchPrincipal(org_id=settings.service_api_key_org_id, user_id=None)
+            org_id = settings.service_api_key_org_id
+            # M-06: the service key is used by the agent on behalf of
+            # ANONYMOUS end users. It can therefore only be a public-surface
+            # credential: it reads an org's corpus only if that org has chosen
+            # to be publicly answerable. Without this, making an org private
+            # would close /chat but leave the same documents readable through
+            # the agent. Enforced here, not in the agent, so no caller can
+            # opt out of it.
+            org = db.get(Organization, org_id)
+            if org is None or org.chat_visibility != CHAT_PUBLIC:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="The service API key can only read organizations whose chat is public",
+                )
+            tenant_id_var.set(org_id)  # user_id stays None: a machine caller has no user row
+            return SearchPrincipal(org_id=org_id, user_id=None)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid API key")
 
     user = get_current_user(credentials, db)
