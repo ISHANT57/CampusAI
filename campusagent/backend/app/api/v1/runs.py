@@ -43,7 +43,8 @@ from starlette.concurrency import run_in_threadpool
 
 from app.api.v1.identity_dep import current_identity
 from app.core.database import SessionLocal, get_db
-from app.core.identity import Identity
+from app.core.identity import Identity, hash_ip
+from app.core.quota import make_quota_check, trial_creation_lock
 from app.core.rate_limit import RUN_CREATE_LIMIT, RUN_READ_LIMIT, limiter
 from app.llm.manager import ByokConfig, Mode, NoProviderAvailable, RunContext, resolve
 from app.models.run import RunStatus
@@ -179,9 +180,18 @@ def create_run(
         byok=ByokConfig(**payload.byok.model_dump()) if payload.byok else None,
     )
 
+    ip_hash = hash_ip(request.client.host if request.client else None)
+    quota_check = None
+    if context.mode is Mode.TRIAL:
+        # Held until the commit that inserts the run, so concurrent trial
+        # requests cannot all pass the count before any of them inserts.
+        trial_creation_lock(db)
+        quota_check = make_quota_check(db, ip_hash)
+
     try:
-        resolved = resolve(context)
+        resolved = resolve(context, quota_check=quota_check)
     except NoProviderAvailable as e:
+        db.rollback()  # release the trial lock promptly on refusal
         # `reason` lets the UI tell "you are out of trial runs" (a conversion
         # moment) from "your key is invalid" (a fix-it moment). They deserve
         # very different screens.
@@ -199,6 +209,7 @@ def create_run(
         provider_name=resolved.provider_name,
         model=resolved.model,
         identity=identity.key,
+        client_ip_hash=ip_hash,
     )
     run_id = run.id
 
@@ -227,7 +238,8 @@ def _execute_in_background(run_id: int, resolved) -> None:
         run = RunRepository(db, identity=UNSCOPED).get(run_id)
         if run is None:
             return
-        execute_run(db, run, resolved.provider, registry, resolved.budget, label=resolved.label)
+        tools = registry if resolved.allowed_tools is None else registry.subset(resolved.allowed_tools)
+        execute_run(db, run, resolved.provider, tools, resolved.budget, label=resolved.label)
     except Exception as e:  # noqa: BLE001
         # execute_run does not raise for agent-level problems, so reaching here
         # means something structural. The run must not be left `running`

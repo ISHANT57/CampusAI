@@ -79,6 +79,9 @@ class Run(Base):
     # Trial quota is counted against this. Deliberately not a user id — trial
     # mode requires no signup.
     identity: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Keyed hash of the caller's IP (identity.hash_ip), for the per-IP trial
+    # quota (M-03). Never the raw address.
+    client_ip_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     # Stored as a plain string rather than a Postgres ENUM. Adding a status to
     # a native enum needs ALTER TYPE, which does not run inside a transaction
@@ -119,6 +122,10 @@ class Run(Base):
         Index("ix_runs_tenant_session", "tenant_id", "session_id"),
         # The reaper's query: find running runs with stale heartbeats.
         Index("ix_runs_status_heartbeat", "status", "heartbeat_at"),
+        # Trial quota counts (M-03): per identity, per IP, global per day.
+        Index("ix_runs_identity_created", "identity", "created_at"),
+        Index("ix_runs_ip_created", "client_ip_hash", "created_at"),
+        Index("ix_runs_mode_created", "mode", "created_at"),
     )
 
     def __repr__(self) -> str:

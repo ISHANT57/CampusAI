@@ -73,6 +73,7 @@ class RunRepository:
         provider_name: str | None = None,
         model: str | None = None,
         identity: str | None = None,
+        client_ip_hash: str | None = None,
     ) -> Run:
         # Recording which provider and model served the run makes a trace
         # self-explanatory. Token counts and latency are otherwise
@@ -87,6 +88,7 @@ class RunRepository:
             provider_name=provider_name,
             model=model,
             identity=identity,
+            client_ip_hash=client_ip_hash,
         )
         self.db.add(run)
         self.db.commit()

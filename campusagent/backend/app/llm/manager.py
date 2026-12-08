@@ -74,6 +74,11 @@ class ResolvedProvider:
     label: str                        # "Gemini · flash-lite" — UI and trace
     provider_name: str
     model: str
+    # None = every registered tool. A trial run gets only TRIAL_TOOLS (M-03):
+    # the hosted key pays for the run, so the hosted deployment decides which
+    # paid or risky tools (web_search spends Tavily quota; web_read fetches
+    # arbitrary URLs) an anonymous visitor may drive.
+    allowed_tools: tuple[str, ...] | None = None
 
 
 # --- catalogue --------------------------------------------------------------
@@ -239,7 +244,9 @@ def resolve(context: RunContext, quota_check=None) -> ResolvedProvider:
             budget=RunBudget(
                 max_steps=settings.trial_max_steps,
                 max_wall_clock_seconds=float(settings.max_wall_clock_seconds),
+                max_tokens=settings.trial_max_tokens,
             ),
+            allowed_tools=tuple(settings.trial_tool_names),
             label=f"Trial · {entry['label']} · {model}",
             provider_name=settings.hosted_provider,
             model=model,

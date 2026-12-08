@@ -201,6 +201,7 @@ def execute_run(
         # produced an observation, any non-empty answer is legitimate however
         # short. See selector.py's no-tool-call branch.
         decision = next_action(provider, registry, messages, has_evidence=observations > 0)
+        budget.add_tokens(decision.prompt_tokens, decision.completion_tokens)
 
         # --- the model answered -------------------------------------------
         if decision.outcome is Outcome.DONE:
