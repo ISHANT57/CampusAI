@@ -23,7 +23,7 @@ from app.models.document import Document, DocumentStatus
 from app.models.user import User, UserRole
 from app.repositories.document_repository import DocumentRepository
 from app.schemas.document import DocumentListResponse, DocumentPage, DocumentRead, DocumentText
-from app.services import audit_service
+from app.services import audit_service, document_lifecycle
 from app.services.document_service import DocumentValidationError, upload_document
 
 router = APIRouter(prefix="/documents", tags=["documents"])
@@ -130,6 +130,67 @@ def get_document(
     document = DocumentRepository(db, principal.org_id).get(document_id)
     if document is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+    return document
+
+
+@router.delete("/{document_id}")
+@limiter.limit("30/minute")
+def delete_document(
+    request: Request,
+    document_id: int,
+    current_user: User = Depends(require_role(UserRole.ADMIN, UserRole.SUPER_ADMIN)),
+    db: Session = Depends(get_db),
+):
+    """Remove a document from the knowledge base: chunks, vectors, file (M-10).
+
+    Once this returns the document can no longer be cited, even if the vector
+    or file cleanup after the database commit failed -- see
+    services/document_lifecycle.py for the order and why it is safe.
+    Another org's document id is a 404, not a 403.
+    """
+    document = DocumentRepository(db, current_user.org_id).get(document_id)
+    if document is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+    try:
+        result = document_lifecycle.delete_document(db, document=document, user_id=current_user.id)
+    except document_lifecycle.DocumentBusy as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
+    return {
+        "deleted": True,
+        "document_id": result.document_id,
+        "chunks_deleted": result.chunks_deleted,
+        # False means a cleanup step after the commit failed: the document is
+        # gone from search, and the leftover is repaired by
+        # scripts/reconcile_vectors.py (vectors) or is an untidy blob (file).
+        "vectors_deleted": result.vectors_deleted,
+        "file_deleted": result.file_deleted,
+    }
+
+
+@router.post("/{document_id}/reindex", response_model=DocumentRead,
+             status_code=status.HTTP_202_ACCEPTED)
+@limiter.limit("10/minute")
+def reindex_document(
+    request: Request,
+    document_id: int,
+    current_user: User = Depends(require_role(UserRole.ADMIN, UserRole.SUPER_ADMIN)),
+    db: Session = Depends(get_db),
+):
+    """Process the stored file again: re-index, or retry a FAILED document.
+
+    202: a job is queued and the worker picks it up. The old chunks keep
+    serving until the new ones are written (upsert-then-prune).
+    """
+    document = DocumentRepository(db, current_user.org_id).get(document_id)
+    if document is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+    try:
+        document_lifecycle.reindex_document(db, document=document, user_id=current_user.id)
+    except document_lifecycle.DocumentBusy as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
+    except document_lifecycle.DocumentNotReindexable as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
+    db.refresh(document)
     return document
 
 
