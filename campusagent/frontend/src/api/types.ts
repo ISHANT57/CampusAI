@@ -156,7 +156,10 @@ export type RefusalReason =
   | "unsafe_base_url"
   | "no_model"
   | "no_adapter"
-  | "no_provider";
+  | "no_provider"
+  // 503 from admission control (M-16): retry after the Retry-After header.
+  | "busy"
+  | "shutting_down";
 
 export class ApiError extends Error {
   constructor(

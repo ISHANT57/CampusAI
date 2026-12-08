@@ -6,6 +6,7 @@ HTTP and does nothing else clever.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -48,7 +49,75 @@ async def lifespan(app: FastAPI):
         logger.error("startup reaper failed: %s", e)
     finally:
         db.close()
-    yield
+
+    reaper = asyncio.create_task(_periodic_reaper())
+    try:
+        yield
+    finally:
+        reaper.cancel()
+        await _interrupt_active_runs()
+
+
+async def _periodic_reaper() -> None:
+    """Reap on an interval, not only at boot (M-16, P1-7). Never reaps a run
+    this process is executing, and frees admission slots of runs whose
+    background task never started."""
+    from starlette.concurrency import run_in_threadpool
+
+    from app.core.database import SessionLocal
+    from app.core.reaper import reap_stale_runs, unstarted_run_ids
+    from app.core.run_slots import run_slots
+
+    def sweep() -> tuple[int, set[int]]:
+        db = SessionLocal()
+        try:
+            live = run_slots.active_ids()
+            return reap_stale_runs(db, exclude=live), unstarted_run_ids(db, live)
+        finally:
+            db.close()
+
+    while True:
+        await asyncio.sleep(settings.reaper_interval_seconds)
+        try:
+            reaped, unstarted = await run_in_threadpool(sweep)
+            for run_id in unstarted:
+                run_slots.release(run_id)
+            if reaped or unstarted:
+                logger.warning("periodic reaper: reaped %s run(s), freed %s unstarted slot(s)",
+                               reaped, len(unstarted))
+        except Exception as e:  # noqa: BLE001 - housekeeping must not crash the app
+            logger.error("periodic reaper failed: %s", e)
+
+
+async def _interrupt_active_runs() -> None:
+    """Graceful shutdown (M-16). uvicorn runs this after its own graceful
+    period (--timeout-graceful-shutdown in the Dockerfile). Loops still running
+    stop at their next step because shutting_down is set; any still active are
+    marked interrupted now, so nobody watches a dead run spin."""
+    from starlette.concurrency import run_in_threadpool
+
+    from app.agent.loop import INTERRUPTED_MESSAGE
+    from app.core.database import SessionLocal
+    from app.core.reaper import fail_interrupted_runs
+    from app.core.run_slots import run_slots
+
+    run_slots.shutting_down.set()
+    ids = run_slots.active_ids()
+    if not ids:
+        return
+
+    def mark() -> int:
+        db = SessionLocal()
+        try:
+            return fail_interrupted_runs(db, ids, INTERRUPTED_MESSAGE)
+        finally:
+            db.close()
+
+    try:
+        marked = await run_in_threadpool(mark)
+        logger.warning("shutdown: marked %s in-flight run(s) as interrupted", marked)
+    except Exception as e:  # noqa: BLE001
+        logger.error("shutdown: could not mark in-flight runs: %s", e)
 
 
 app = FastAPI(

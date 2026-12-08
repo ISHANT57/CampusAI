@@ -98,6 +98,7 @@ Configuration lives in `backend/app/core/config.py`. The app checks it at startu
 | `MAX_STEPS`, `MAX_TOKENS_PER_RUN`, `MAX_WALL_CLOCK_SECONDS`, `MAX_CALLS_PER_TOOL` | | Run budget |
 | `TRIAL_RUNS_PER_IDENTITY`, `TRIAL_RUNS_PER_IP`, `TRIAL_GLOBAL_DAILY_RUNS`, `TRIAL_MAX_STEPS`, `TRIAL_MAX_TOKENS`, `TRIAL_TOOLS` | | Trial limits |
 | `BYOK_SESSION_TTL_MINUTES`, `BYOK_ALLOW_CUSTOM_BASE_URL`, `BYOK_ALLOW_LOOPBACK` | | Bring-your-own-key options. Keep loopback off in production |
+| `MAX_CONCURRENT_RUNS`, `MAX_STREAMS_PER_IDENTITY`, `MAX_STREAMS_TOTAL`, `REAPER_INTERVAL_SECONDS` | `8`, `4`, `100`, `300` | Admission control: runs and live streams at once in this one process; beyond them, 503 (runs) or 429 (streams) with Retry-After |
 | `TRUSTED_PROXY_HOPS` | `1` | Proxies that append to X-Forwarded-For; decides the client IP used by per-IP limits. Verify per DEPLOYMENT.md |
 | `CORS_ALLOWED_ORIGINS`, `CORS_ALLOWED_ORIGIN_REGEX` | | Allowed frontend origins. Set `http://localhost:5173` for local dev |
 | `DEFAULT_TENANT_ID`, `LOG_LEVEL` | | Tenancy and logging |

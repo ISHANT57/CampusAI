@@ -47,6 +47,7 @@ from app.core.database import SessionLocal, get_db
 from app.core.identity import Identity, hash_ip
 from app.core.quota import make_quota_check, trial_creation_lock
 from app.core.rate_limit import RUN_CREATE_IP_LIMIT, RUN_CREATE_LIMIT, RUN_READ_LIMIT, ip_key, limiter
+from app.core.run_slots import run_slots, stream_slots
 from app.llm.manager import ByokConfig, Mode, NoProviderAvailable, RunContext, resolve
 from app.models.run import RunStatus
 from app.repositories.run_repository import UNSCOPED, RunRepository
@@ -184,6 +185,30 @@ def create_run(
 
     # client_ip, not request.client.host: the latter is spoofable (core/client_ip.py).
     ip_hash = hash_ip(client_ip(request))
+
+    # Admission control (M-16): refuse with 503 + Retry-After rather than let
+    # a burst of runs take every DB connection and thread. The slot is claimed
+    # before any work and released on every path that does not hand it to the
+    # background task, which releases it when the run ends.
+    if not run_slots.try_reserve():
+        stopping = run_slots.shutting_down.is_set()
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "message": ("The service is restarting. Try again in a minute." if stopping
+                            else "The agent is busy with other runs. Try again shortly."),
+                "reason": "shutting_down" if stopping else "busy",
+            },
+            headers={"Retry-After": "60" if stopping else "15"},
+        )
+    try:
+        return _admit_run(request, payload, background, identity, db, context, ip_hash)
+    except BaseException:
+        run_slots.release()
+        raise
+
+
+def _admit_run(request, payload, background, identity, db, context, ip_hash) -> CreateRunResponse:
     quota_check = None
     if context.mode is Mode.TRIAL:
         # Held until the commit that inserts the run, so concurrent trial
@@ -219,6 +244,7 @@ def create_run(
     # Runs after the response is sent, in this process — no queue, no worker.
     # Render's free tier has no worker dyno, and the run's state is durable
     # regardless, so a restart loses the process but not the trace.
+    run_slots.attach(run_id)
     background.add_task(_execute_in_background, run_id, resolved)
 
     return CreateRunResponse(
@@ -255,6 +281,7 @@ def _execute_in_background(run_id: int, resolved) -> None:
             )
     finally:
         db.close()
+        run_slots.release(run_id)
 
 
 def _owned_or_404(run):
@@ -380,7 +407,11 @@ def _elapsed(run) -> float | None:
 
 
 @router.get("/{run_id}/events")
+# P1-6: streams had no limit at all. Each one polls the database every second
+# for minutes, so they are capped by rate AND by how many are open at once.
+@limiter.limit(RUN_READ_LIMIT)
 async def stream_run(
+    request: Request,
     run_id: int,
     last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
     identity: Identity = Depends(current_identity),
@@ -407,6 +438,12 @@ async def stream_run(
     # request-scoped object.
     _owned_or_404(RunRepository(db, identity=identity.key).get(run_id))
     owner_key = identity.key
+    if not stream_slots.try_open(owner_key):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many open live streams. Close another tab watching a run.",
+            headers={"Retry-After": "10"},
+        )
     terminal = {s.value for s in RunStatus.terminal()}
 
     def poll(after_idx: int) -> dict:
@@ -446,6 +483,13 @@ async def stream_run(
             session.close()
 
     async def events():
+        # The slot is released however the stream ends: finished, timed out,
+        # or the client went away (the generator is closed, running finally).
+        with stream_slots.held(owner_key):
+            async for chunk in _events():
+                yield chunk
+
+    async def _events():
         cursor = after
         sent_run = False
         last_send = time.monotonic()

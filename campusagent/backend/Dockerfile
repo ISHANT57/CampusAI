@@ -38,7 +38,13 @@ EXPOSE 8000
 # scheme, so getting it wrong makes the browser reject the cookie entirely and
 # every cross-site request arrives anonymous.
 #
+# --timeout-graceful-shutdown 20: on SIGTERM, wait at most 20 s for in-flight
+# requests and runs, then run the lifespan shutdown, which marks still-active
+# runs as interrupted (M-16). Render sends SIGKILL about 30 s after SIGTERM;
+# without a bound uvicorn would wait on a 5-minute run and be killed before
+# that cleanup ever ran.
+#
 # --forwarded-allow-ips="*" trusts the forwarding headers. Safe because only
 # Render's proxy can reach this container; it would NOT be safe if the port
 # were publicly routable.
-CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers 1 --proxy-headers --forwarded-allow-ips='*'"]
+CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers 1 --proxy-headers --forwarded-allow-ips='*' --timeout-graceful-shutdown 20"]
