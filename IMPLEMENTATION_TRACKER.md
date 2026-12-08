@@ -154,3 +154,11 @@ None open. Decisions 1–3 were answered on 2026-12-08 (see the M-06 notes).
 - **Timing:** finish the P0 fixes (M-03, M-04, M-05) first, then deploy.
 - **Constraint:** there are no deploy CLIs on this machine, and I have no access to the dashboards. I write the blueprints, env checklists and runbooks; the owner creates the resources.
 - **Milestone:** M-DEP: `render.yaml` blueprints for both backends, a Vercel configuration, a data-migration runbook, and post-deploy smoke tests.
+
+## Monorepo (2026-12-08, owner request)
+- New **private** GitHub repo `ISHANT57/CampusAI` contains `campusagent/` and `campusbrain/` plus these platform docs.
+- Both histories were imported in full, rewritten with git-filter-repo: paths were moved into subfolders, and the `Co-Authored-By:` trailers left by earlier AI sessions were stripped, at the owner's request. Result: 165 commits, 0 co-author trailers. All authors are the owner.
+- The old repos (`ISHANT57/CampusAgent`, `ISHANT57/CampusBrain`) are untouched and still back the current live deployment.
+- CI moved to `.github/workflows/campusagent.yml` and `.github/workflows/campusbrain.yml`, with path filters. Dependabot covers both services.
+- **Rule from now on:** no AI co-author trailers in any commit or PR.
+- Future milestones land in the monorepo. The fresh `campusai-*` deployment (M-DEP) builds from the monorepo, using each service's Render root directory.

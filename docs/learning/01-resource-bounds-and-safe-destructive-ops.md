@@ -32,7 +32,7 @@ Every individual `**` passes the check, but the total work grows like 99ⁿ.
 **Why the 5-second tool timeout didn't save us.** CPython executes a big-int multiplication as **one C function call**, and it holds the **GIL** while doing so. The timeout runs on another thread, and that thread cannot run (or interrupt anything) until the C call returns. So the only real defence is to **never start** the operation.
 
 ### 4. How the fix works internally
-We replaced `eval()` with our own interpreter, `_eval()` in [calculator.py](../../../CampusAgent/backend/app/tools/calculator.py). It walks the AST node by node, so it has a checkpoint between every operation and can **predict** the size of each result before computing it:
+We replaced `eval()` with our own interpreter, `_eval()` in [calculator.py](../../campusagent/backend/app/tools/calculator.py). It walks the AST node by node, so it has a checkpoint between every operation and can **predict** the size of each result before computing it:
 
 ```python
 def _check_binop_size(op, left, right):
@@ -129,7 +129,7 @@ upsert ───────────▶ ensure_collection(org)     ── mi
 operator ─────────▶ ingest.py --recreate-collection --org-id N   (preview: "50 vectors at 768-d")
                     ingest.py --recreate-collection --org-id N --yes  (drop + create, logged)
 ```
-Code: [vector_store.py](../../../CampusBrain/backend/app/infrastructure/vector_store.py), [ingest.py `recreate_collection_cmd`](../../../CampusBrain/tools/ingest.py).
+Code: [vector_store.py](../../campusbrain/backend/app/infrastructure/vector_store.py), [ingest.py `recreate_collection_cmd`](../../campusbrain/tools/ingest.py).
 
 ### 5. Bonus: caching the verification
 A collection's vector size cannot change in place, so once we have verified it we never need to check it again in that process. This removes 2 network round trips from every search (`collection_exists` + `get_collection`). `test_matching_collection_is_verified_once_then_cached` asserts that exactly 2 calls happen across 10 operations. The cache is invalidated by the only two functions that can change the answer: `delete_collection` and `recreate_collection`.

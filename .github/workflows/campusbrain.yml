@@ -1,14 +1,16 @@
-name: CI
+name: CampusBrain CI
 
 on:
   pull_request:
+    paths: ["campusbrain/**", ".github/workflows/campusbrain.yml"]
   push:
     branches: [main]
+    paths: ["campusbrain/**", ".github/workflows/campusbrain.yml"]
 
 # A second push to the same PR cancels the first run -- CI feedback on a
 # superseded commit is wasted minutes on a free runner budget.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: campusbrain-ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -43,6 +45,7 @@ jobs:
         with:
           python-version: "3.12"  # matches backend/Dockerfile's python:3.12-slim
           cache: pip
+          cache-dependency-path: campusbrain/backend/requirements.txt
 
       - name: Install lint tooling
         # Not from requirements.txt: ruff is a CI/dev tool, and adding it to
@@ -51,7 +54,7 @@ jobs:
         run: pip install ruff==0.14.5
 
       - name: Lint (ruff)
-        working-directory: backend
+        working-directory: campusbrain/backend
         # Rule set is tuned in backend/ruff.toml and verified clean across
         # the tree, so this starts green -- any failure here is a real
         # regression, not pre-existing debt a contributor has to wade through.
@@ -66,7 +69,7 @@ jobs:
         run: ruff check .
 
       - name: Install runtime dependencies
-        working-directory: backend
+        working-directory: campusbrain/backend
         # The full requirements.txt includes paddlepaddle/paddleocr/
         # unstructured -- roughly a gigabyte of vision and ML wheels that the
         # fast test tier never touches (tests/conftest.py stubs those leaf
@@ -81,7 +84,7 @@ jobs:
             qdrant-client==1.11.3 slowapi==0.1.9 pytest==8.3.3 httpx==0.28.1
 
       - name: Run migrations
-        working-directory: backend
+        working-directory: campusbrain/backend
         env:
           DATABASE_URL: postgresql+psycopg2://campusbrain:campusbrain_ci@localhost:5432/campusbrain
           JWT_SECRET_KEY: ci-only-not-a-real-secret
@@ -95,7 +98,7 @@ jobs:
         run: alembic upgrade head
 
       - name: Run tests (fast tier)
-        working-directory: backend
+        working-directory: campusbrain/backend
         env:
           DATABASE_URL: postgresql+psycopg2://campusbrain:campusbrain_ci@localhost:5432/campusbrain
           JWT_SECRET_KEY: ci-only-not-a-real-secret
@@ -137,14 +140,14 @@ jobs:
         with:
           node-version: "20"
           cache: npm
-          cache-dependency-path: frontend/package-lock.json
+          cache-dependency-path: campusbrain/frontend/package-lock.json
 
       - name: Install
-        working-directory: frontend
+        working-directory: campusbrain/frontend
         run: npm ci
 
       - name: Type check + build
-        working-directory: frontend
+        working-directory: campusbrain/frontend
         # `npm run build` is `tsc && vite build` -- type checking and build
         # verification in one step, which is exactly what's wanted here.
         run: npm run build

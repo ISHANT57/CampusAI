@@ -1,9 +1,11 @@
-name: CI
+name: CampusAgent CI
 
 on:
   push:
     branches: [main]
+    paths: ["campusagent/**", ".github/workflows/campusagent.yml"]
   pull_request:
+    paths: ["campusagent/**", ".github/workflows/campusagent.yml"]
 
 jobs:
   backend:
@@ -27,7 +29,7 @@ jobs:
           --health-retries 10
     defaults:
       run:
-        working-directory: backend
+        working-directory: campusagent/backend
     steps:
       - uses: actions/checkout@v4
 
@@ -35,7 +37,7 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: backend/requirements-dev.txt
+          cache-dependency-path: campusagent/backend/requirements-dev.txt
 
       - run: pip install -r requirements-dev.txt
 
@@ -84,7 +86,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: frontend
+        working-directory: campusagent/frontend
     steps:
       - uses: actions/checkout@v4
 
@@ -92,7 +94,7 @@ jobs:
         with:
           node-version: "20"
           cache: npm
-          cache-dependency-path: frontend/package-lock.json
+          cache-dependency-path: campusagent/frontend/package-lock.json
 
       - run: npm ci
 
@@ -130,5 +132,5 @@ jobs:
       - name: Build backend image
         uses: docker/build-push-action@v6
         with:
-          context: backend
+          context: campusagent/backend
           push: false
