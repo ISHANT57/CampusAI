@@ -22,13 +22,13 @@
 | ID | Pri | Repo | Status | Branch / commit | Tests run | Evidence |
 |---|---|---|---|---|---|---|
 | M-00a | — | all | ✅ done | CampusAI `main` | CI-equivalent for both repos, plus the CampusBrain full suite | [baselines/](baselines/) |
-| M-01 | P0 | Agent | ✅ done · PR CampusAgent#18 (GitHub CI green) | `campusai/m01-calculator-dos` @ `be21938` | ruff ✅ · mypy ✅ · pytest **360 passed** (was 337; +23) | see M-01 notes below |
-| M-02 | P0 | Brain | ✅ done · PR CampusBrain#11 (GitHub CI green) | `campusai/m02-no-silent-vector-deletion` @ `e02d8d8` | ruff ✅ · new tests 13/13 (incl. real Qdrant) · full suite 151 passed / 11 failed, the same 11 as the baseline | see M-02 notes below |
+| M-01 | P0 | Agent | ✅ merged (CampusAgent#18) | `campusai/m01-calculator-dos` @ `be21938` | ruff ✅ · mypy ✅ · pytest **360 passed** (was 337; +23) | see M-01 notes below |
+| M-02 | P0 | Brain | ✅ merged (CampusBrain#11) | `campusai/m02-no-silent-vector-deletion` @ `e02d8d8` | ruff ✅ · new tests 13/13 (incl. real Qdrant) · full suite 151 passed / 11 failed, the same 11 as the baseline | see M-02 notes below |
 | M-00b | — | both | ⏳ next-up candidate | — | — | frontend baselines |
-| M-03 | P0 | Agent | ⏳ **next** | — | — | trial quota |
+| M-03 | P0 | Agent | ✅ done · PR CampusAgent#19 (awaiting merge) | `campusai/m03-trial-quota` | migration up/down/up ✅ · ruff ✅ · mypy ✅ · pytest **371 passed** (+11) · red phase: 4 tests failed on the old code | see M-03 notes |
 | M-04 | P0 | Agent | ⏳ | — | — | rate-limit key |
 | M-05 | P0 | Agent | ⏳ | — | — | SSRF IP pinning |
-| M-06 | P0 | Brain | ✅ done · PR CampusBrain#12 | `campusai/m06-chat-visibility` | migration up/down/up ✅ · ruff ✅ · CI-sim 97 passed · new tests 12/12 on real PG · full suite 155 passed / 8 failed (a subset of the baseline 11) | see M-06 notes below |
+| M-06 | P0 | Brain | ✅ merged (CampusBrain#12) | `campusai/m06-chat-visibility` | migration up/down/up ✅ · ruff ✅ · CI-sim 97 passed · new tests 12/12 on real PG · full suite 155 passed / 8 failed (a subset of the baseline 11) | see M-06 notes below |
 | M-07 | P1 | Brain | ⏳ | — | — | fix test isolation, so that the baseline's 11 failures go to 0 |
 
 ## Milestone notes
@@ -109,6 +109,28 @@
 **Remaining:**
 - The frontend shows "Unknown organization" for a private org when the visitor is not signed in. The UX could later offer a sign-in prompt instead.
 - `/metrics` also uses `require_search_access`, so the service key now gets 403 there when its org is private.
+
+### M-03: Hosted-trial quota, trial tools and token ceiling (CampusAgent)
+
+**Design:** counts come from the `runs` table itself (`mode='trial'`):
+- per identity, rolling 24 h
+- per IP, rolling 24 h, stored as a keyed hash
+- global, per UTC day
+
+Count-then-insert is serialised for trial runs by `pg_advisory_xact_lock`.
+
+**Evidence that the lock is necessary (measured):** with the lock line removed, 10 of 10 concurrent requests were accepted against a limit of 4, in 3 of 3 trials. With the lock, exactly 4 are accepted.
+
+**Other changes:**
+- Trial runs get `registry.subset(TRIAL_TOOLS)`.
+- `RunBudget.max_tokens` is now enforced. Trial runs use `TRIAL_MAX_TOKENS`; BYOK runs use `MAX_TOKENS_PER_RUN`, which was previously never read.
+- Migration `1be01f0ac949` (additive).
+
+**Docs:** the README no longer claims per-tool call limits, because they are still not enforced.
+
+**Remaining:**
+- The per-IP limit depends on the client IP that the app sees behind the proxy (M-04).
+- `max_calls_per_tool` is still not enforced (P1-15).
 
 ## Open blockers and decisions for the owner
 
