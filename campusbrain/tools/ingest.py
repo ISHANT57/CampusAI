@@ -80,7 +80,7 @@ from app.infrastructure import storage as object_storage  # noqa: E402
 from app.models.chunk import Chunk  # noqa: E402
 from app.models.document import Document, DocumentStatus  # noqa: E402
 from app.models.organization import Organization  # noqa: E402
-from app.repositories.vector_repository import delete_points  # noqa: E402
+from app.services.document_lifecycle import delete_document  # noqa: E402
 from app.services.document_processing_service import index_document  # noqa: E402
 
 
@@ -226,30 +226,19 @@ def forget(db, pattern: str, org_id: int, apply: bool) -> list[str]:
 
     removed = []
     for document in matches:
-        # Chunk ids ARE the Qdrant point ids, so this one query serves both the
-        # preview count and the vector deletion.
-        chunk_ids = [
-            row[0] for row in db.query(Chunk.id).filter(Chunk.document_id == document.id).all()
-        ]
-        removed.append(f"{document.filename}  (id={document.id}, {len(chunk_ids)} chunks)")
+        chunk_count = db.query(Chunk.id).filter(Chunk.document_id == document.id).count()
+        removed.append(f"{document.filename}  (id={document.id}, {chunk_count} chunks)")
         if not apply:
             continue
-
-        delete_points(org_id, chunk_ids)
-        db.query(Chunk).filter(Chunk.document_id == document.id).delete(synchronize_session=False)
-        if document.storage_key:
-            try:
-                object_storage.delete_object(document.storage_key)
-            except Exception as e:  # noqa: BLE001
-                # The DB/vector cleanup is what stops the chatbot answering
-                # from this document; an orphaned blob is untidy, not a leak
-                # of the same kind. Report and continue rather than abort
-                # halfway and leave the vectors live.
-                print(f"  ! could not delete blob {document.storage_key}: {e}")
-        db.delete(document)
-
-    if apply:
-        db.commit()
+        # The same path as DELETE /documents/{id} (M-10): Postgres atomically
+        # first, then vectors and file. The old order here (vectors and blob
+        # first, then a delete that failed on the ingestion_jobs FK) left
+        # half-deleted documents behind.
+        result = delete_document(db, document=document, user_id=None)
+        if not result.vectors_deleted:
+            print("  ! vectors not deleted; run scripts/reconcile_vectors.py --delete-orphans --yes")
+        if not result.file_deleted:
+            print(f"  ! could not delete the stored file for document {document.id}")
     return removed
 
 
