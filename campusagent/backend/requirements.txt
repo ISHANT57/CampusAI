@@ -34,7 +34,7 @@ pydantic-settings==2.5.2
 # external tool (Project 1, Tavily) goes through it — no vendor SDKs, so there
 # is one timeout model and one connection pool rather than four.
 httpx==0.27.2
-tenacity==9.0.0
+tenacity==9.2.1
 
 # --- Tools -------------------------------------------------------------------
 # selectolax over BeautifulSoup for web_read: ~10x lighter, and Render free
