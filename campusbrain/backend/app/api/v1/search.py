@@ -39,7 +39,7 @@ def search(
     # caller can only ever search the organization its credential resolves to.
     org_id = principal.org_id
     if payload.mode == "semantic":
-        hits = semantic_search(org_id, payload.query, payload.top_k)
+        hits = semantic_search(org_id, payload.query, payload.top_k, db=db)
     elif payload.mode == "keyword":
         hits = keyword_search(db, org_id, payload.query, payload.top_k)
     else:
