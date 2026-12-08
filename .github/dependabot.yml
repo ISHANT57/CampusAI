@@ -1,37 +1,91 @@
+# Quiet by design: one grouped PR per ecosystem for minor/patch updates,
+# weekly, and NO automatic major-version PRs. Major upgrades (FastAPI, Vite,
+# paddle, Python base image...) change behaviour and are done deliberately as
+# roadmap milestones with their own tests, not merged from a bot PR.
+# Security advisories are still surfaced by GitHub's Dependabot alerts.
 version: 2
 updates:
   - package-ecosystem: "pip"
     directory: "/campusagent/backend"
     schedule:
       interval: "weekly"
-
+    open-pull-requests-limit: 2
+    groups:
+      campusagent-backend-pip-minor-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: "npm"
     directory: "/campusagent/frontend"
     schedule:
       interval: "weekly"
-
+    open-pull-requests-limit: 2
+    groups:
+      campusagent-frontend-npm-minor-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: "docker"
     directory: "/campusagent/backend"
     schedule:
       interval: "weekly"
-
+    open-pull-requests-limit: 2
+    groups:
+      campusagent-backend-docker-minor-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: "pip"
     directory: "/campusbrain/backend"
     schedule:
       interval: "weekly"
-
+    open-pull-requests-limit: 2
+    groups:
+      campusbrain-backend-pip-minor-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: "npm"
     directory: "/campusbrain/frontend"
     schedule:
       interval: "weekly"
-
+    open-pull-requests-limit: 2
+    groups:
+      campusbrain-frontend-npm-minor-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: "docker"
     directory: "/campusbrain/backend"
     schedule:
       interval: "weekly"
-
+    open-pull-requests-limit: 2
+    groups:
+      campusbrain-backend-docker-minor-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
-
+    open-pull-requests-limit: 2
+    groups:
+      actions-minor-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
