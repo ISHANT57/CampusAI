@@ -7,7 +7,9 @@ class AuditLogRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
-    user_id: int
+    # NULL for service-key callers (no user): P1-2. `int` made the whole
+    # listing 500 as soon as one such row existed.
+    user_id: int | None
     action: str
     resource_type: str
     resource_id: str | None

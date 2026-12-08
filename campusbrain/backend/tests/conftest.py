@@ -62,3 +62,22 @@ _stub("paddleocr", PaddleOCR=_Unavailable)
 _stub("unstructured")
 _stub("unstructured.partition")
 _stub("unstructured.partition.auto", partition=_Unavailable())
+
+
+# --- Rate-limit isolation (M-07) ---------------------------------------------
+# slowapi keeps in-memory counters in one module-level Limiter shared by every
+# test. /auth/login allows 5/minute per IP, and every TestClient request comes
+# from the same "testclient" address -- so the sixth login anywhere in the run
+# got 429 and an unrelated test failed depending on execution order. Each test
+# starts with empty counters; tests that exercise a limit still hit it within
+# their own body.
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _reset_rate_limits():
+    from app.core.rate_limit import limiter
+
+    limiter.reset()
+    yield
+    limiter.reset()
