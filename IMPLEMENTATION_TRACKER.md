@@ -160,5 +160,6 @@ None open. Decisions 1–3 were answered on 2026-12-08 (see the M-06 notes).
 - Both histories were imported in full, rewritten with git-filter-repo: paths were moved into subfolders, and the `Co-Authored-By:` trailers left by earlier AI sessions were stripped, at the owner's request. Result: 165 commits, 0 co-author trailers. All authors are the owner.
 - The old repos (`ISHANT57/CampusAgent`, `ISHANT57/CampusBrain`) are untouched and still back the current live deployment.
 - CI moved to `.github/workflows/campusagent.yml` and `.github/workflows/campusbrain.yml`, with path filters. Dependabot covers both services.
+- 2026-12-08: Dependabot quieted (#28): weekly, grouped minor/patch only, semver-major ignored (majors are done as roadmap milestones). 27 open Dependabot PRs closed with a comment; reopen any if needed.
 - **Rule from now on:** no AI co-author trailers in any commit or PR.
 - Future milestones land in the monorepo. The fresh `campusai-*` deployment (M-DEP) builds from the monorepo, using each service's Render root directory.
