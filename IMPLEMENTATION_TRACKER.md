@@ -9,7 +9,7 @@
   - `CampusAgent/` (origin `ISHANT57/CampusAgent`)
   - `CampusBrain/` (origin `ISHANT57/CampusBrain`)
   - `CampusAI/` (local only: platform docs)
-- Branches: one per milestone, `campusai/<id>-<slug>`. **Nothing has been pushed.** Pushing needs owner approval.
+- Branches: one per milestone, `campusai/<id>-<slug>`. The owner approved pushing and opening PRs on 2026-12-08. PRs are never merged by me.
 - Test environment: Docker. The local Python is 3.13, but the services pin 3.12, and the pinned wheels do not build on 3.13.
   - `docker network create campusai-baseline`
   - Postgres: `docker run -d --name cab-pg --network campusai-baseline -e POSTGRES_PASSWORD=postgres postgres:16-alpine`, then create the `campusagent_test` and `campusbrain` databases (see [scripts/](scripts/))
@@ -22,13 +22,13 @@
 | ID | Pri | Repo | Status | Branch / commit | Tests run | Evidence |
 |---|---|---|---|---|---|---|
 | M-00a | — | all | ✅ done | CampusAI `main` | CI-equivalent for both repos, plus the CampusBrain full suite | [baselines/](baselines/) |
-| M-01 | P0 | Agent | ✅ done (not pushed) | `campusai/m01-calculator-dos` @ `be21938` | ruff ✅ · mypy ✅ · pytest **360 passed** (was 337; +23) | see M-01 notes below |
-| M-02 | P0 | Brain | ✅ done (not pushed) | `campusai/m02-no-silent-vector-deletion` @ `e02d8d8` | ruff ✅ · new tests 13/13 (incl. real Qdrant) · full suite 151 passed / 11 failed, the same 11 as the baseline | see M-02 notes below |
+| M-01 | P0 | Agent | ✅ done · PR CampusAgent#18 (GitHub CI green) | `campusai/m01-calculator-dos` @ `be21938` | ruff ✅ · mypy ✅ · pytest **360 passed** (was 337; +23) | see M-01 notes below |
+| M-02 | P0 | Brain | ✅ done · PR CampusBrain#11 (GitHub CI green) | `campusai/m02-no-silent-vector-deletion` @ `e02d8d8` | ruff ✅ · new tests 13/13 (incl. real Qdrant) · full suite 151 passed / 11 failed, the same 11 as the baseline | see M-02 notes below |
 | M-00b | — | both | ⏳ next-up candidate | — | — | frontend baselines |
 | M-03 | P0 | Agent | ⏳ **next** | — | — | trial quota |
 | M-04 | P0 | Agent | ⏳ | — | — | rate-limit key |
 | M-05 | P0 | Agent | ⏳ | — | — | SSRF IP pinning |
-| M-06 | P0 | Brain | 🚫 **blocked: owner decision** | — | — | chat visibility model (audit §4) |
+| M-06 | P0 | Brain | ✅ done · PR CampusBrain#12 | `campusai/m06-chat-visibility` | migration up/down/up ✅ · ruff ✅ · CI-sim 97 passed · new tests 12/12 on real PG · full suite 155 passed / 8 failed (a subset of the baseline 11) | see M-06 notes below |
 | M-07 | P1 | Brain | ⏳ | — | — | fix test isolation, so that the baseline's 11 failures go to 0 |
 
 ## Milestone notes
@@ -81,11 +81,40 @@
 - Documents that were uploaded through the API (not through the CLI) cannot be re-indexed after a rebuild until M-10 adds the re-index API.
 - `/health/ready` does not report a dimension mismatch yet (P2).
 
+### M-06: Per-org chat visibility, and the service key restricted to public orgs (CampusBrain)
+
+**Owner decisions (2026-12-08):**
+1. Per-org visibility: yes.
+2. Anonymous agent access to the knowledge base: "I want security", so lock it down.
+
+**Design:**
+- New column `organizations.chat_visibility`, either `public` or `authenticated`, with a CHECK constraint.
+- The migration backfills existing orgs to `public`, so nothing that is live today breaks. It then sets the server default to `authenticated`, so new orgs are private unless someone opens them.
+- For a private org, anonymous callers and callers from other orgs get the same 404 as an unknown slug. This prevents anyone from enumerating private orgs.
+- The service key works only when its org is `public` (otherwise 403). This is the fix for decision 2: the rule is enforced in CampusBrain, so CampusAgent cannot bypass it.
+
+**Files:**
+- `alembic/versions/6c2adbe47a0e_*`
+- `models/organization.py`
+- `core/dependencies.py` (`optional_user`, the service-key check)
+- `api/v1/chat.py` (`_chat_org_id`)
+- `scripts/set_chat_visibility.py`
+- `tests/test_chat_visibility.py`, `tests/test_service_api_key.py`
+- `ci.yml` (the fast tier now runs with `-m "not integration"`)
+
+**Measured side effect:** the full suite went from 11 to 8 failures. This is because the new `client` fixture calls `limiter.reset()`, which gives later tests a fresh login budget. It is not a fix: M-07 still has to fix test isolation properly.
+
+**Merge note:** PR #11 and PR #12 both edit the same line of `ci.yml`. Merge #11 first; #12 will then need a trivial rebase.
+
+**Remaining:**
+- The frontend shows "Unknown organization" for a private org when the visitor is not signed in. The UX could later offer a sign-in prompt instead.
+- `/metrics` also uses `require_search_access`, so the service key now gets 403 there when its org is private.
+
 ## Open blockers and decisions for the owner
 
-1. **M-06:** should a per-org `chat_visibility` setting be added (existing orgs stay `public`, new orgs default to `authenticated`)? See audit §4.1.
-2. Is it intended that anonymous agent users can read every knowledge-base document of the service-key org? See audit §4.2.
-3. Approval to push the `campusai/*` branches and open PRs.
+None open. Decisions 1–3 were answered on 2026-12-08 (see the M-06 notes).
+
+**Before merging #12 to production:** confirm that the org mapped by `SERVICE_API_KEY_ORG_ID` on Render is one of the backfilled `public` orgs. If it is not, the agent's knowledge tools will get 403.
 
 ## Next task
 
