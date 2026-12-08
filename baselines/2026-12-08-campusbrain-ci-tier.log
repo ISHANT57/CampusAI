@@ -1,0 +1,78 @@
+
+### RUFF
+All checks passed!
+### ALEMBIC
+INFO  [alembic.runtime.migration] Running upgrade c3d4e5f6a7b8 -> d4e5f6a7b8c9, ingestion_jobs.user_id
+INFO  [alembic.runtime.migration] Running upgrade d4e5f6a7b8c9 -> e5f6a7b8c9d0, eval traces table
+INFO  [alembic.runtime.migration] Running upgrade e5f6a7b8c9d0 -> f3a1b2c4d5e6, audit_logs.user_id nullable
+### PYTEST-CI-TIER
+........................................................................ [ 82%]
+...............                                                          [100%]
+=============================== warnings summary ===============================
+../usr/local/lib/python3.12/site-packages/starlette/testclient.py:40
+  /usr/local/lib/python3.12/site-packages/starlette/testclient.py:40: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
+
+tests/test_service_api_key.py::test_jwt_bucketing_is_unchanged_by_the_api_key_path
+  /usr/local/lib/python3.12/site-packages/jose/jwt.py:311: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    now = timegm(datetime.utcnow().utctimetuple())
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+87 passed, 2 warnings in 1.54s
+### PYTEST-FULL (incl. tests CI skips; Qdrant/storage absent)
+E   ModuleNotFoundError: No module named 'magic'
+_______________ ERROR collecting tests/test_security_headers.py ________________
+ImportError while importing test module '/work/tests/test_security_headers.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+tests/test_security_headers.py:20: in <module>
+    from app.main import app
+app/main.py:21: in <module>
+    from app.api.v1.documents import router as documents_router
+app/api/v1/documents.py:26: in <module>
+    from app.services.document_service import DocumentValidationError, upload_document
+app/services/document_service.py:5: in <module>
+    import magic
+E   ModuleNotFoundError: No module named 'magic'
+=============================== warnings summary ===============================
+../usr/local/lib/python3.12/site-packages/starlette/testclient.py:40
+  /usr/local/lib/python3.12/site-packages/starlette/testclient.py:40: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+ERROR tests/test_audit_expansion.py
+ERROR tests/test_integration_api.py
+ERROR tests/test_observability.py
+ERROR tests/test_security.py
+ERROR tests/test_security_headers.py
+!!!!!!!!!!!!!!!!!!! Interrupted: 5 errors during collection !!!!!!!!!!!!!!!!!!!!
+1 warning, 5 errors in 10.40s
+### PIP-AUDIT
+pillow                   10.4.0  CVE-2026-112891     13.0.0
+pillow                   10.4.0  CVE-2026-112390     13.0.0
+pillow                   10.4.0  CVE-2026-112401     13.0.0
+pillow                   10.4.0  CVE-2026-112391     13.0.0
+pillow                   10.4.0  CVE-2026-112894     13.0.0
+pillow                   10.4.0  CVE-2026-112406     13.0.0
+pillow                   10.4.0  CVE-2026-112399     13.0.0
+pillow                   10.4.0  CVE-2026-112892     13.0.0
+pillow                   10.4.0  CVE-2026-112393     13.0.0
+pillow                   10.4.0  CVE-2026-96638      13.0.0
+pillow                   10.4.0  CVE-2026-96640      13.0.0
+pillow                   10.4.0  CVE-2026-96778      13.0.0
+pillow                   10.4.0  CVE-2026-128067     13.0.0
+pillow                   10.4.0  CVE-2026-128066     13.0.0
+unstructured             0.15.13 PYSEC-2026-3930     0.24.0
+unstructured             0.15.13 CVE-2025-64712      0.18.18
+unstructured             0.15.13 CVE-2026-104250     0.24.1
+paddlepaddle             2.6.2   PYSEC-2026-1754     3.0.0b0
+paddlepaddle             2.6.2   PYSEC-2026-1756     3.0.0b0
+langchain-text-splitters 0.3.0   PYSEC-2026-1520     0.3.9
+langchain-text-splitters 0.3.0   PYSEC-2026-77       1.1.2
+langchain-text-splitters 0.3.0   PYSEC-2026-77       1.1.2
+langchain-text-splitters 0.3.0   PYSEC-2026-1520     0.3.9
+pytest                   8.3.3   PYSEC-2026-1845     9.0.3
+pytest                   8.3.3   PYSEC-2026-1845     9.0.3

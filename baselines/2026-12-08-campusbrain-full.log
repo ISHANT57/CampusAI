@@ -1,0 +1,27 @@
+### PYTEST-FULL
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/test_integration_api.py::test_admin_only_endpoints_reject_a_student[/api/v1/audit-logs]
+FAILED tests/test_integration_api.py::test_admin_only_endpoints_allow_an_admin[/api/v1/usage/summary]
+FAILED tests/test_integration_api.py::test_admin_only_endpoints_allow_an_admin[/api/v1/evaluation/stats]
+FAILED tests/test_integration_api.py::test_admin_only_endpoints_allow_an_admin[/api/v1/audit-logs]
+FAILED tests/test_integration_api.py::test_evaluation_stats_never_claims_unscored_metrics
+FAILED tests/test_integration_api.py::test_download_returns_a_signed_url_and_is_admin_only
+FAILED tests/test_integration_api.py::test_cross_tenant_document_access_is_impossible
+FAILED tests/test_security.py::test_upload_filename_cannot_escape_storage_prefix
+FAILED tests/test_security.py::test_non_admin_cannot_upload_documents[student]
+FAILED tests/test_security.py::test_non_admin_cannot_upload_documents[faculty]
+FAILED tests/test_security.py::test_unsupported_file_type_is_rejected - Asser...
+11 failed, 139 passed, 3 skipped, 6 warnings in 10.39s
+429 count:
+10
+     10 E       AssertionError: {"error":"Rate limit exceeded: 5 per 1 minute"}
+     10 E       assert 429 == 200
+### ISOLATED
+FAILED tests/test_integration_api.py::test_cross_tenant_document_access_is_impossible
+4 failed, 12 passed, 6 warnings in 5.99s
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+11 passed, 7 warnings in 4.12s
+
+[exited with code 0]
