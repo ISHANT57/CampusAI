@@ -19,9 +19,9 @@ tells the truth.
 
 from __future__ import annotations
 
-import ipaddress
-import socket
 from urllib.parse import urlparse
+
+from app.core.net_guard import NonPublicAddress, resolve_public
 
 ALLOWED_SCHEMES = frozenset({"http", "https"})
 
@@ -48,24 +48,13 @@ def validate_provider_url(url: str, *, allow_loopback: bool = False) -> str:
     if not parsed.hostname:
         raise UnsafeProviderURL("Provider URL has no hostname.")
 
+    # The connection itself is pinned to checked addresses by the provider's
+    # client (core/net_guard.py); this check is the early, readable refusal.
     try:
-        infos = socket.getaddrinfo(parsed.hostname, None)
-    except socket.gaierror as e:
-        raise UnsafeProviderURL(f"Could not resolve {parsed.hostname}.") from e
-
-    for info in infos:
-        ip = ipaddress.ip_address(info[4][0])
-
-        if allow_loopback and ip.is_loopback:
-            continue
-
-        # is_global is False for private, loopback, link-local, multicast,
-        # reserved and unspecified ranges. One check instead of an enumeration
-        # that will eventually miss a range — an allow-list, not a deny-list.
-        if not ip.is_global:
-            raise UnsafeProviderURL(
-                f"{parsed.hostname} resolves to {ip}, which is not a public address. "
-                "Provider endpoints must be reachable on the public internet."
-            )
+        resolve_public(parsed.hostname, allow_loopback=allow_loopback)
+    except NonPublicAddress as e:
+        raise UnsafeProviderURL(
+            f"{e} Provider endpoints must be reachable on the public internet."
+        ) from e
 
     return url

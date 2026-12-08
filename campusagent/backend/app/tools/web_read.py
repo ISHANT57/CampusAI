@@ -12,7 +12,8 @@ The highest-risk tool in the project, for two independent reasons:
 Both are mitigated, neither is solved:
 
   - Every hop is resolved to an IP and checked against private, loopback,
-    link-local, multicast and reserved ranges. Redirects are followed manually
+    link-local, multicast and reserved ranges -- and the socket is connected
+    to the checked address, so DNS rebinding cannot swap it (net_guard.py). Redirects are followed manually
     so each hop is re-checked; a public URL that 302s to 169.254.169.254 is
     the classic bypass.
   - Only http/https. Not file://, gopher://, ftp://, data:.
@@ -28,8 +29,6 @@ what must hold before any effectful tool ships (M38, gated on M43).
 
 from __future__ import annotations
 
-import ipaddress
-import socket
 from urllib.parse import urlparse
 
 import httpx
@@ -37,6 +36,7 @@ from pydantic import BaseModel, Field
 from selectolax.parser import HTMLParser
 
 from app.core.config import get_settings
+from app.core.net_guard import NonPublicAddress, is_non_public, pinned_client, resolve_public
 from app.tools.base import ToolResult
 from app.tools.registry import registry
 
@@ -59,23 +59,14 @@ def _check_host(hostname: str) -> str:
 
     Resolution matters: a domain an attacker controls can simply have an A
     record pointing at 127.0.0.1 or 169.254.169.254, so validating the string
-    alone proves nothing.
+    alone proves nothing. And this check alone is not enough either -- the
+    fetch must connect to the address checked here, not re-resolve (DNS
+    rebinding). That is what pinned_client in _fetch_builtin guarantees.
     """
     try:
-        infos = socket.getaddrinfo(hostname, None)
-    except socket.gaierror as e:
-        raise UnsafeURL(f"Could not resolve {hostname}") from e
-
-    for info in infos:
-        ip = ipaddress.ip_address(info[4][0])
-        # is_global is False for private, loopback, link-local, multicast,
-        # reserved and unspecified ranges. One check instead of an
-        # enumeration that will miss a range — an allow-list, not a deny-list.
-        if not ip.is_global:
-            raise UnsafeURL(
-                f"{hostname} resolves to the non-public address {ip}, which this "
-                "tool will not fetch."
-            )
+        resolve_public(hostname)
+    except NonPublicAddress as e:
+        raise UnsafeURL(str(e)) from e
     return hostname
 
 
@@ -171,7 +162,9 @@ def _fetch_builtin(url: str, timeout: float = 20.0) -> tuple[str, str]:
     """
     current = validate_url(url)
 
-    with httpx.Client(timeout=timeout, follow_redirects=False) as client:
+    # Pinned: every connection, including each redirect hop, dials only an
+    # address checked at connect time (core/net_guard.py, P0-5).
+    with pinned_client(timeout=timeout, follow_redirects=False) as client:
         for _ in range(MAX_REDIRECTS + 1):
             with client.stream("GET", current, headers={"User-Agent": "CampusBrainAgent/0.1"}) as response:
                 if response.is_redirect:
@@ -239,6 +232,8 @@ def web_read(args: WebReadArgs) -> ToolResult:
             return ToolResult.down(f"The page reader is temporarily unavailable (HTTP {status}).")
         return ToolResult.failure(f"{args.url} returned HTTP {status}.")
     except httpx.HTTPError as e:
+        if is_non_public(e):
+            return ToolResult.failure(f"{args.url} resolves to a non-public address; not fetched.")
         return ToolResult.down(f"Could not reach {args.url}: {type(e).__name__}")
 
     if not text.strip():

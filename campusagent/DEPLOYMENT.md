@@ -154,7 +154,7 @@ Without `HOSTED_API_KEY`, omitting `byok` returns **400
 | Rate limiting | `10/min` create per browser identity (header, query or cookie token), plus `60/min` create per IP; `120/min` read; `20/min` new identities per IP. Client IP is taken from X-Forwarded-For counting `TRUSTED_PROXY_HOPS` entries from the right (see below) |
 | Ownership (IDOR) | run reads require the identity that created them; 404 not 403 |
 | Credential redaction | on **write**, so keys never reach Postgres |
-| SSRF | provider base URLs and `web_read` resolve hosts and reject non-public addresses |
+| SSRF | provider base URLs and `web_read` resolve hosts and reject non-public addresses, and the socket is connected to the checked address (`core/net_guard.py`), so DNS rebinding cannot swap it. Outbound clients ignore `HTTP(S)_PROXY` |
 | Code execution | `calculator` is an AST allow-list, not a sandbox |
 | Abandoned runs | reaped at startup |
 

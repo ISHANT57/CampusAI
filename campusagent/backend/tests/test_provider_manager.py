@@ -235,10 +235,10 @@ def test_a_domain_pointing_at_metadata_is_rejected(monkeypatch):
     169.254.169.254. Only the resolved address tells the truth.
     """
     monkeypatch.setattr(
-        "app.llm.url_guard.socket.getaddrinfo",
+        "app.core.net_guard.socket.getaddrinfo",
         lambda h, p: [(2, 1, 6, "", ("169.254.169.254", 0))],
     )
-    with pytest.raises(UnsafeProviderURL, match="not a public address"):
+    with pytest.raises(UnsafeProviderURL, match="non-public address"):
         validate_provider_url("https://my-llm-proxy.example.com/v1")
 
 
