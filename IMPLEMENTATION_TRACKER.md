@@ -33,8 +33,11 @@
 | M-08 | P1 | Brain | ✅ merged (CampusAI#34) | `fix/m08-search-bounds` | **192 passed, 0 skipped**, also on a freshly created empty DB; CI 192 passed | P1-12: `/search` query ≤2000, top_k ≤50; retrieval query folds last 2 user turns (≤600 chars); prompt history ≤8,000 chars. P1-2 (`audit-logs` 500) fixed in M-07 |
 | M-11 | P1 | Brain | ✅ merged (CampusAI#37) | `fix/m11-brain-hardening` | ruff ✅ · **211 passed** · image built (3.46 GB) and booted: healthy, user `app`, no `--reload`, `/health` ok | P1-5 upload 411/413 before parse; P1-13 PyJWT 2.15.1, secret ≥32 chars; P1-14 non-root + HEALTHCHECK + prod CMD; P1-16 client IP; `.gitattributes` LF (CRLF broke boot on Windows) |
 | M-16 | P1 | Agent | ✅ merged (CampusAI#35) | `feat/m16-agent-concurrency` | **414 passed** (+12) · frontend ✅ | P1-6/P1-7: run admission (8, 503+Retry-After), SSE rate limit + 4/identity, 100 total; periodic reaper excluding live runs; graceful shutdown marks runs interrupted |
-| M-17 | P1 | Agent | see PR CampusAI#36 | `feat/m17-budgets` | **423 passed** rebased on M-16 | P1-15: per-tool ceiling enforced; cost computed from catalogue/`HOSTED_PRICE_*` prices, `runs.cost_usd` NULL when unknown (no prices invented) |
-| M-DEP | — | both | see PR CampusAI#38 | `feat/mdep-campusai-deploy` | `copy_qdrant.py` tested between two local Qdrant clusters (600/600, refusal on rerun); Render CLI validate **not run** (not installed) | `render.yaml`, `docs/deploy/RUNBOOK.md`, `scripts/deploy/{copy_qdrant.py,smoke.sh}` |
+| M-17 | P1 | Agent | ✅ merged (CampusAI#36) | `feat/m17-budgets` | **423 passed** rebased on M-16 | P1-15: per-tool ceiling enforced; cost computed from catalogue/`HOSTED_PRICE_*` prices, `runs.cost_usd` NULL when unknown (no prices invented) |
+| M-DEP | — | both | ✅ merged (CampusAI#38) | `feat/mdep-campusai-deploy` | `copy_qdrant.py` tested between two local Qdrant clusters (600/600, refusal on rerun); Render CLI validate **not run** (not installed) | `render.yaml`, `docs/deploy/RUNBOOK.md`, `scripts/deploy/{copy_qdrant.py,smoke.sh}` |
+| M-09 | P1 | Brain | ✅ merged (CampusAI#41) | `feat/m09-vector-consistency` | **216 passed** (+5 integration vs real Qdrant) | Postgres is the source of truth: search drops vector hits with no live chunk row and serves Postgres text; `scripts/reconcile_vectors.py` drift report, `--delete-orphans` |
+| M-10 | P1 | Brain | ✅ merged (CampusAI#42) | `feat/m10-document-lifecycle` | **223 passed** (+7 integration: Postgres, Qdrant, moto) | P1-4: `DELETE /documents/{id}` (DB commit first, then vectors/blob best effort; usage history kept), `POST /documents/{id}/reindex`; 409 when busy or the original is gone; ingest CLI uses the same path |
+| M-12/13 | — | Brain | see PR (this branch) | `feat/m12-m13-retrieval-eval` | **231 passed**, 1 skipped locally (dataset check runs in CI's checkout) · dataset validated: 136/136 spans verbatim | 136-question dataset (dev 96 / held-out 40), span-based labels; harness with P@K, R@K, Hit@K, MRR, nDCG, cross-tenant probe. **Sparse baseline (real run):** dev MRR 0.464, R@5 0.614; held-out MRR 0.515, R@5 0.609; 0 leaks. Dense/hybrid/rerank **not run**: no provider keys on this machine |
 
 ## Milestone notes
 
@@ -141,11 +144,13 @@ Count-then-insert is serialised for trial runs by `pg_advisory_xact_lock`.
 
 - **Deploying the new stack** needs the owner: provider dashboards, production credentials for the one-time copy. Follow `docs/deploy/RUNBOOK.md`; nothing has been created on any provider.
 - **Prices** for cost tracking (M-17) are intentionally empty. Fill a model's `pricing` in `catalogue.json` (or `HOSTED_PRICE_*`) from the vendor's pricing page when needed.
+- **Retrieval baselines for dense, hybrid and rerank** need `GEMINI_API_KEY` and `JINA_API_KEY` in the environment of whoever runs `campusbrain/backend/scripts/eval_retrieval.py` (costs a few hundred embedding calls on the free tier). Until then, only sparse numbers exist.
+- **Dataset review:** `campusbrain/eval/dataset_v1.jsonl` was AI-drafted and mechanically validated; an owner read-through is pending. The corpus contradicts itself in several places (listed in `campusbrain/eval/README.md`).
 - **Merging policy:** "finish everything" (2026-12-08) was taken as approval to merge milestone PRs once CI is green. Say so if PRs should wait for review instead.
 
 ## Next task
 
-Stage 2 continues with M-09 (Postgres↔Qdrant consistency), M-10 (document lifecycle API) and M-12/M-13 (evaluation dataset and retrieval harness). Then Stage 3: M-18 (durable run queue), M-19, M-20.
+M-14 (retrieval experiments) is blocked on the dense baseline (keys). Stage 3 starts now: M-18 (durable Postgres run queue with `SKIP LOCKED`), then M-19 (identity refresh, cancel race), M-20 (agent eval v2).
 
 ## Merges (2026-12-08, owner-approved)
 - CampusAgent #18 (M-01) and CampusBrain #11 (M-02) were merged.
