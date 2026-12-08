@@ -36,23 +36,29 @@ def _embed_query(query: str) -> list[float]:
     return vector
 
 
-def semantic_search(org_id: int, query: str, top_k: int = 5) -> list[dict]:
+def semantic_search(org_id: int, query: str, top_k: int = 5, db: Session | None = None) -> list[dict]:
     """Embed the query and return the top-k nearest chunks from this org's
     collection only. Cross-org isolation is structural: we only ever query
-    org_{org_id}'s collection, never another's."""
+    org_{org_id}'s collection, never another's.
+
+    With `db` (every app caller passes it), hits are checked against the live
+    `chunks` table and served with Postgres's text -- see _only_live_chunks.
+    """
     # Read path: never creates or deletes a collection (M-02). An org that has
     # never uploaded has nothing to search; a dimension mismatch raises.
     if not vector_store.collection_ready_for_search(org_id):
         return []
     query_vector = _embed_query(query)
 
+    # Over-fetch when filtering, so dropping orphans still leaves top_k.
+    limit = top_k * 2 if db is not None else top_k
     hits = vector_store.get_client().search(
         collection_name=vector_store.collection_name(org_id),
         query_vector=query_vector,
-        limit=top_k,
+        limit=limit,
         with_payload=True,
     )
-    return [
+    results = [
         {
             "score": hit.score,
             "chunk_id": hit.payload["chunk_id"],
@@ -62,6 +68,40 @@ def semantic_search(org_id: int, query: str, top_k: int = 5) -> list[dict]:
         }
         for hit in hits
     ]
+    if db is not None:
+        results = _only_live_chunks(db, org_id, results)
+    return results[:top_k]
+
+
+def _only_live_chunks(db: Session, org_id: int, hits: list[dict]) -> list[dict]:
+    """Drop vectors whose chunk row no longer exists, and serve Postgres's text.
+
+    P1-3: Qdrant and Postgres are written separately with no shared
+    transaction. A vector upserted before a Postgres failure, or left behind by
+    a half-finished delete, used to be returned with whatever text its payload
+    carried -- an answer citing a chunk that does not exist, or a document an
+    admin had removed. Postgres is the source of truth: a hit counts only if
+    its chunk row exists in this org, and its text is read from that row.
+    """
+    if not hits:
+        return hits
+    ids = [int(h["chunk_id"]) for h in hits]
+    rows = db.execute(
+        sql_text(
+            "SELECT id, document_id, page_number, text FROM chunks "
+            "WHERE org_id = :org_id AND id = ANY(:ids)"
+        ),
+        {"org_id": org_id, "ids": ids},
+    ).mappings().all()
+    live = {r["id"]: r for r in rows}
+    out = []
+    for hit in hits:
+        row = live.get(int(hit["chunk_id"]))
+        if row is None:
+            continue
+        out.append({**hit, "document_id": row["document_id"],
+                    "page_number": row["page_number"], "text": row["text"]})
+    return out
 
 
 # A term in more than this share of the corpus is treated as noise and left
@@ -182,7 +222,7 @@ def hybrid_search(db: Session, org_id: int, query: str, top_k: int = 5) -> list[
     """
     # Over-fetch from each source so fusion has candidates to work with.
     fetch = max(top_k * 4, 20)
-    semantic = semantic_search(org_id, query, fetch)
+    semantic = semantic_search(org_id, query, fetch, db=db)
     keyword = keyword_search(db, org_id, query, fetch)
 
     fused: dict[int, dict] = {}
