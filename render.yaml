@@ -1,0 +1,123 @@
+# CampusAI: the NEW, separate campusai-* stack on Render (free plan).
+#
+# Two Docker web services built from this monorepo. The existing live
+# CampusAgent / CampusBrain services are NOT touched by this file; it creates
+# new ones next to them. Full procedure, including the data copy and the
+# Vercel frontends: docs/deploy/RUNBOOK.md.
+#
+# Secrets are never written here:
+#   sync: false      Render asks for the value once, when the Blueprint is
+#                    first created. Later Blueprint syncs IGNORE these keys,
+#                    so a secret added later must be set in the dashboard.
+#   generateValue    Render generates a random 256-bit value once.
+#
+# Validate before use:  render blueprints validate render.yaml
+
+services:
+  # --- CampusBrain: RAG / knowledge service ------------------------------------
+  - type: web
+    name: campusai-brain-api
+    runtime: docker
+    plan: free
+    # Closest Render region to the users (India). Cannot be changed later.
+    region: singapore
+    rootDir: campusbrain/backend
+    dockerfilePath: ./Dockerfile
+    # Migrations, optional admin bootstrap, then one uvicorn worker. Free plan
+    # has no preDeployCommand, so migrations run at start (scripts/render-start.sh).
+    dockerCommand: sh scripts/render-start.sh
+    healthCheckPath: /health
+    # Deploy only after CI on the commit is green.
+    autoDeployTrigger: checksPass
+    buildFilter:
+      paths:
+        - campusbrain/backend/**
+    envVars:
+      - key: DATABASE_URL            # new Neon project's connection string (postgresql+psycopg2://...)
+        sync: false
+      - key: JWT_SECRET_KEY          # >= 32 chars; the app refuses to boot otherwise
+        generateValue: true
+      - key: SERVICE_API_KEY         # read-only machine key, shared with the agent below
+        generateValue: true
+      - key: SERVICE_API_KEY_ORG_ID  # the org the agent searches; must be chat_visibility=public
+        sync: false
+      - key: STORAGE_ENDPOINT        # new Supabase project: https://<ref>.storage.supabase.co/storage/v1/s3
+        sync: false
+      - key: STORAGE_REGION
+        sync: false
+      - key: STORAGE_ACCESS_KEY
+        sync: false
+      - key: STORAGE_SECRET_KEY
+        sync: false
+      - key: STORAGE_BUCKET_NAME
+        value: documents
+      - key: QDRANT_URL              # new Qdrant Cloud cluster
+        sync: false
+      - key: QDRANT_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: EMBEDDING_MODEL
+        value: gemini-embedding-001
+      - key: EMBEDDING_DIM           # must match the copied vectors; see RUNBOOK "Qdrant"
+        value: "768"
+      - key: JINA_API_KEY
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: CORS_ALLOWED_ORIGINS    # the campusai brain frontend's Vercel URL
+        sync: false
+      - key: TRUSTED_PROXY_HOPS      # verify after first deploy: RUNBOOK "Verify"
+        value: "1"
+      - key: LOG_LEVEL
+        value: INFO
+      - key: ADMIN_EMAIL             # optional one-time admin bootstrap; unset after first login
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+
+  # --- CampusAgent: agent orchestration API ------------------------------------
+  - type: web
+    name: campusai-agent-api
+    runtime: docker
+    plan: free
+    region: singapore
+    rootDir: campusagent/backend
+    dockerfilePath: ./Dockerfile
+    # The image's CMD runs `alembic upgrade head` then uvicorn with
+    # --timeout-graceful-shutdown 20 (M-16); Render's shutdown delay must
+    # be longer than that so in-flight runs are marked interrupted cleanly.
+    maxShutdownDelaySeconds: 30
+    healthCheckPath: /health
+    autoDeployTrigger: checksPass
+    buildFilter:
+      paths:
+        - campusagent/backend/**
+    envVars:
+      - key: DATABASE_URL            # a SEPARATE Neon database; scheme postgresql+psycopg://
+        sync: false
+      - key: APP_SECRET              # signs anonymous identities and hashes IPs
+        generateValue: true
+      - key: KNOWLEDGE_BASE_URL      # https://campusai-brain-api.onrender.com (check the real URL)
+        sync: false
+      - key: KNOWLEDGE_BASE_API_KEY  # always equal to the brain's SERVICE_API_KEY
+        fromService:
+          name: campusai-brain-api
+          type: web
+          envVarKey: SERVICE_API_KEY
+      - key: CORS_ALLOWED_ORIGINS    # the campusai agent frontend's Vercel URL
+        sync: false
+      - key: CORS_ALLOWED_ORIGIN_REGEX   # anchored, e.g. ^https://campusai-agent-[a-z0-9-]+\.vercel\.app$
+        sync: false
+      - key: HOSTED_API_KEY          # optional: enables the hosted trial. Leave blank for BYOK-only
+        sync: false
+      - key: TAVILY_API_KEY
+        sync: false
+      - key: FIRECRAWL_API_KEY
+        sync: false
+      - key: BYOK_ALLOW_LOOPBACK     # must stay false in any hosted deploy
+        value: "false"
+      - key: TRUSTED_PROXY_HOPS
+        value: "1"
+      - key: LOG_LEVEL
+        value: INFO
