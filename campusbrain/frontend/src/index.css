@@ -1,0 +1,11 @@
+/* Bare document reset. Everything else — color, type, spacing, components —
+   lives in theme.css's .cb-scope system, which now wraps the whole app (see
+   App.tsx). This file used to carry a second, hardcoded-hex design system
+   for the admin pages; that's gone, so there's nothing left to reset but
+   the document itself. */
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}

@@ -1,0 +1,34 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+
+# Node
+node_modules/
+dist/
+build/
+.vite/
+# Vite writes these next to vite.config.ts while the dev server is running
+vite.config.ts.timestamp-*
+
+# Env / secrets
+.env
+.env.*
+!.env.example
+!.env.production.example
+
+# Docker
+docker/volumes/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Logs
+*.log
