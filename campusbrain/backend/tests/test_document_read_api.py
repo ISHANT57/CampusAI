@@ -39,6 +39,44 @@ def client():
     return TestClient(app)
 
 
+@pytest.fixture(scope="module")
+def seeded_doc():
+    """A processed org-1 document with known chunks on pages 1-3.
+
+    These tests used to pick "the first processed document" from whatever
+    corpus the database held, and skipped when there was none -- so on a
+    fresh CI database they never ran. A seeded document makes them
+    deterministic; it is removed afterwards.
+    """
+    import uuid
+
+    from app.core.database import SessionLocal
+    from app.models.chunk import Chunk
+    from app.models.document import Document, DocumentStatus
+
+    db = SessionLocal()
+    doc = Document(
+        org_id=1, filename=f"seeded-{uuid.uuid4().hex[:6]}.txt", mime_type="text/plain",
+        size_bytes=1, status=DocumentStatus.PROCESSED, storage_key=f"1/{uuid.uuid4()}.txt",
+    )
+    db.add(doc)
+    db.flush()
+    # 3 pages x 4 chunks x ~150 chars: far more than five retrieved chunks.
+    for page in (1, 2, 3):
+        for i in range(4):
+            db.add(Chunk(document_id=doc.id, org_id=1, page_number=page, chunk_index=i,
+                         text=f"Page {page} chunk {i}. " + "Scholarship policy text. " * 6))
+    db.commit()
+    doc_id = doc.id
+    db.close()
+    yield doc_id
+    db = SessionLocal()
+    db.query(Chunk).filter(Chunk.document_id == doc_id).delete()
+    db.query(Document).filter(Document.id == doc_id).delete()
+    db.commit()
+    db.close()
+
+
 def _auth() -> dict:
     return {"X-API-Key": KEY}
 
@@ -92,12 +130,8 @@ def test_status_filter_narrows_results(client):
 
 # --- P1-CHANGE-3: full text -------------------------------------------------
 
-def test_text_returns_ordered_pages(client):
-    docs = client.get("/api/v1/documents?status=processed&limit=1", headers=_auth()).json()
-    if not docs["documents"]:
-        pytest.skip("no processed documents in the corpus")
-
-    doc_id = docs["documents"][0]["id"]
+def test_text_returns_ordered_pages(client, seeded_doc):
+    doc_id = seeded_doc
     body = client.get(f"/api/v1/documents/{doc_id}/text", headers=_auth()).json()
 
     assert body["document_id"] == doc_id
@@ -108,32 +142,24 @@ def test_text_returns_ordered_pages(client):
     assert any(p["text"].strip() for p in pages)
 
 
-def test_text_respects_a_page_range(client):
-    docs = client.get("/api/v1/documents?status=processed&limit=1", headers=_auth()).json()
-    if not docs["documents"]:
-        pytest.skip("no processed documents in the corpus")
-
-    doc_id = docs["documents"][0]["id"]
+def test_text_respects_a_page_range(client, seeded_doc):
+    doc_id = seeded_doc
     body = client.get(f"/api/v1/documents/{doc_id}/text?page_from=1&page_to=1", headers=_auth()).json()
-    assert all(p["page_number"] == 1 for p in body["pages"])
+    assert [p["page_number"] for p in body["pages"]] == [1]
 
 
 def test_text_404s_for_a_missing_document(client):
     assert client.get("/api/v1/documents/99999999/text", headers=_auth()).status_code == 404
 
 
-def test_text_is_whole_document_not_fragments(client):
+def test_text_is_whole_document_not_fragments(client, seeded_doc):
     """The point of P1-CHANGE-3.
 
     Retrieval returns top-k chunks ranked against a query; a summary built from
     those is a summary of the parts matching the query, not of the document.
     This endpoint must return everything.
     """
-    docs = client.get("/api/v1/documents?status=processed&limit=1", headers=_auth()).json()
-    if not docs["documents"]:
-        pytest.skip("no processed documents in the corpus")
-
-    doc_id = docs["documents"][0]["id"]
+    doc_id = seeded_doc
     body = client.get(f"/api/v1/documents/{doc_id}/text", headers=_auth()).json()
     total_chars = sum(len(p["text"]) for p in body["pages"])
     # Comfortably more than the ~1k characters five retrieved chunks would give.

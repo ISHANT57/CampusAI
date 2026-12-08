@@ -27,6 +27,7 @@ from app.core.security import hash_password
 from app.main import app
 from app.models.document import Document, DocumentStatus
 from app.models.ingestion_job import IngestionJob, IngestionJobStatus
+from app.models.organization import Organization
 from app.models.user import User, UserRole
 from app.services import ingestion_queue
 
@@ -179,6 +180,29 @@ def test_admin_only_endpoints_allow_an_admin(path):
     assert client.get(path, headers=_auth(token)).status_code == 200
 
 
+def test_audit_logs_list_rows_without_a_user():
+    """P1-2: a service-key search writes an audit row with user_id NULL. The
+    listing's schema required an int, so one such row made it 500."""
+    from app.models.audit_log import AuditLog
+
+    db = SessionLocal()
+    row = AuditLog(org_id=ORG_ID, user_id=None, action="search", resource_type="search")
+    db.add(row)
+    db.commit()
+    row_id = row.id
+    db.close()
+    try:
+        _user, token = _make_user(UserRole.ADMIN)
+        res = client.get("/api/v1/audit-logs", headers=_auth(token), params={"limit": 200})
+        assert res.status_code == 200, res.text
+        assert any(log["id"] == row_id and log["user_id"] is None for log in res.json()["logs"])
+    finally:
+        db = SessionLocal()
+        db.query(AuditLog).filter(AuditLog.id == row_id).delete()
+        db.commit()
+        db.close()
+
+
 def test_evaluation_stats_never_claims_unscored_metrics():
     """Phase 4's honesty guarantee, asserted at the HTTP boundary."""
     _user, token = _make_user(UserRole.ADMIN)
@@ -208,19 +232,35 @@ def test_cross_tenant_document_access_is_impossible():
     """Tenant isolation at the API boundary: org_id comes from the verified
     credential, never a path or body, so another org's document id must 404
     rather than leak."""
+    # A REAL second org: the old fixture used org_id=999, which does not exist,
+    # so the FK rejected the insert and the test never reached the assertion --
+    # the isolation guarantee it names was never actually checked.
     db = SessionLocal()
     try:
+        org = Organization(name="Other University", slug=f"other-{uuid.uuid4().hex[:8]}")
+        db.add(org)
+        db.flush()
         other = Document(
-            org_id=999, filename="other-org.txt", mime_type="text/plain", size_bytes=1,
-            status=DocumentStatus.PROCESSED, storage_key="999/x.txt",
+            org_id=org.id, filename="other-org.txt", mime_type="text/plain", size_bytes=1,
+            status=DocumentStatus.PROCESSED, storage_key=f"{org.id}/x.txt",
         )
         db.add(other)
         db.commit()
-        db.refresh(other)
-        other_id = other.id
+        other_id, other_org_id = other.id, org.id
     finally:
         db.close()
 
-    _admin, token = _make_user(UserRole.ADMIN)  # org 1
-    assert client.get(f"/api/v1/documents/{other_id}", headers=_auth(token)).status_code == 404
-    assert client.get(f"/api/v1/documents/{other_id}/download", headers=_auth(token)).status_code == 404
+    own = _make_document(DocumentStatus.PROCESSED)  # org 1
+    try:
+        _admin, token = _make_user(UserRole.ADMIN)  # org 1
+        # Positive control: the same caller CAN read its own org's document,
+        # so the 404 below is tenant isolation, not a broken endpoint.
+        assert client.get(f"/api/v1/documents/{own.id}", headers=_auth(token)).status_code == 200
+        assert client.get(f"/api/v1/documents/{other_id}", headers=_auth(token)).status_code == 404
+        assert client.get(f"/api/v1/documents/{other_id}/download", headers=_auth(token)).status_code == 404
+    finally:
+        db = SessionLocal()
+        db.query(Document).filter(Document.id.in_([other_id, own.id])).delete(synchronize_session=False)
+        db.query(Organization).filter(Organization.id == other_org_id).delete(synchronize_session=False)
+        db.commit()
+        db.close()
