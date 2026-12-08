@@ -104,7 +104,9 @@ class Run(Base):
     step_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     prompt_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     completion_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
-    cost_usd: Mapped[Decimal] = mapped_column(Numeric(10, 6), nullable=False, default=0)
+    # NULL = price unknown (M-17). Set when the run finishes, from the model's
+    # price and the tokens it used; 0 only when the price really is 0.
+    cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(10, 6), nullable=True, default=None)
 
     # The reaper watches this (M34). A run whose heartbeat has gone stale is
     # dead: the process that owned it is gone. Without this, a crashed run

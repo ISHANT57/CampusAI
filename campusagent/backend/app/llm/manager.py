@@ -15,9 +15,10 @@ from __future__ import annotations
 import json
 import pathlib
 from dataclasses import dataclass
+from decimal import Decimal
 from enum import Enum
 
-from app.core.budget import RunBudget
+from app.core.budget import Price, RunBudget
 from app.core.config import get_settings
 from app.llm.anthropic import AnthropicProvider
 from app.llm.base import LLMProvider
@@ -113,6 +114,27 @@ def supports_tools(provider: str, model: str) -> bool | None:
     return None
 
 
+def price_for(provider: str, model: str) -> Price | None:
+    """The model's price from catalogue.json, or None when it has none.
+
+    A model entry may carry
+        "pricing": {"input_per_mtok": 0.10, "output_per_mtok": 0.40,
+                    "source": "<vendor pricing page>", "checked": "YYYY-MM-DD"}
+    copied from the vendor's own pricing page. Entries without it are priced as
+    UNKNOWN, never as free: an absent price is not evidence of zero cost, and
+    the catalogue does not invent numbers (M-17).
+    """
+    try:
+        models = provider_entry(provider).get("models", [])
+    except NoProviderAvailable:
+        return None
+    for entry in models:
+        if entry["id"] == model and entry.get("pricing"):
+            p = entry["pricing"]
+            return Price(Decimal(str(p["input_per_mtok"])), Decimal(str(p["output_per_mtok"])))
+    return None
+
+
 # --- construction -----------------------------------------------------------
 
 def build_provider(
@@ -200,10 +222,12 @@ def resolve(context: RunContext, quota_check=None) -> ResolvedProvider:
         )
         entry = provider_entry(cfg.provider)
         model = cfg.model or entry["default_model"]
+        budget = RunBudget.from_settings()
+        budget.price = price_for(cfg.provider, model)
         return ResolvedProvider(
             provider=provider,
             mode=Mode.BYOK,
-            budget=RunBudget.from_settings(),
+            budget=budget,
             label=f"{entry['label']} · {model}",
             provider_name=cfg.provider,
             model=model,
@@ -243,6 +267,9 @@ def resolve(context: RunContext, quota_check=None) -> ResolvedProvider:
                 max_steps=settings.trial_max_steps,
                 max_wall_clock_seconds=float(settings.max_wall_clock_seconds),
                 max_tokens=settings.trial_max_tokens,
+                max_calls_per_tool=settings.max_calls_per_tool,
+                max_cost_usd=settings.trial_max_cost_usd,
+                price=_hosted_price(settings, model),
             ),
             allowed_tools=tuple(settings.trial_tool_names),
             label=f"Trial · {entry['label']} · {model}",
@@ -254,3 +281,12 @@ def resolve(context: RunContext, quota_check=None) -> ResolvedProvider:
         "No provider configured. Connect your own API key to continue.",
         reason="no_provider",
     )
+
+
+def _hosted_price(settings, model: str) -> Price | None:
+    """The trial model's price: HOSTED_PRICE_* when the operator set both
+    (the plan actually in use), else the catalogue's, else unknown."""
+    if (settings.hosted_price_input_per_mtok is not None
+            and settings.hosted_price_output_per_mtok is not None):
+        return Price(settings.hosted_price_input_per_mtok, settings.hosted_price_output_per_mtok)
+    return price_for(settings.hosted_provider, model)
