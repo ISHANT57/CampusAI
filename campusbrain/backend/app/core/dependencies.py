@@ -5,14 +5,13 @@ from dataclasses import dataclass
 from fastapi import Depends, Header, HTTPException, status
 # pyrefly: ignore [missing-import]
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from jose import JWTError
 # pyrefly: ignore [missing-import]
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.observability import tenant_id_var, user_id_var
-from app.core.security import decode_access_token
+from app.core.security import InvalidTokenError, decode_access_token
 from app.models.organization import Organization
 from app.models.user import User, UserRole
 
@@ -47,7 +46,7 @@ def get_current_user(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
     try:
         payload = decode_access_token(credentials.credentials)
-    except JWTError:
+    except InvalidTokenError:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired token")
 
     user = db.get(User, int(payload["sub"]))

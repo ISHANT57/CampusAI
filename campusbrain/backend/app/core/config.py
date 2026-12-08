@@ -1,5 +1,13 @@
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings
+
+
+# HS256 keys should carry at least 256 bits; 32 random URL-safe characters
+# carry ~192, 43 carry 256. 32 is the floor that rejects human-chosen words.
+MIN_JWT_SECRET_CHARS = 32
+_KNOWN_PLACEHOLDER_SECRETS = frozenset({
+    "dev_only_insecure_secret_change_me", "secret", "changeme", "your-secret-key",
+})
 
 
 class Settings(BaseSettings):
@@ -23,6 +31,8 @@ class Settings(BaseSettings):
     # DATABASE_URL every managed Postgres provider actually sets.
     database_url_raw: str | None = Field(default=None, alias="DATABASE_URL")
 
+    # HS256 key. Validated below (P1-13): the .env.example placeholder used to
+    # boot fine, and a guessable key lets anyone mint an admin token.
     jwt_secret_key: str
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 60
@@ -119,6 +129,25 @@ class Settings(BaseSettings):
     # (Vercel frontend, Render backend) needs the real Vercel origin here, or
     # every browser request the frontend makes gets blocked by CORS.
     cors_allowed_origins: str = "*"
+
+    # Proxies that APPEND to X-Forwarded-For in front of the app (P1-16).
+    # Rate limits key on the entry this many places from the right; see
+    # core/client_ip.py. 1 = Render's edge. 0 = reached directly.
+    trusted_proxy_hops: int = Field(default=1, ge=0, le=5)
+
+    # DEBUG / INFO / WARNING. DEBUG is for short diagnostics only, e.g. the
+    # TRUSTED_PROXY_HOPS check in DEPLOYMENT.md.
+    log_level: str = Field(default="INFO", pattern=r"(?i)^(DEBUG|INFO|WARNING|ERROR)$")
+
+    @field_validator("jwt_secret_key")
+    @classmethod
+    def _jwt_secret_is_strong(cls, value: str) -> str:
+        if value.strip() in _KNOWN_PLACEHOLDER_SECRETS or "change_me" in value or "changeme" in value:
+            raise ValueError("JWT_SECRET_KEY is a placeholder. Generate one: "
+                             'python -c "import secrets; print(secrets.token_urlsafe(48))"')
+        if len(value) < MIN_JWT_SECRET_CHARS:
+            raise ValueError(f"JWT_SECRET_KEY must be at least {MIN_JWT_SECRET_CHARS} characters.")
+        return value
 
     @property
     def cors_origins(self) -> list[str]:

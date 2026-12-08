@@ -76,7 +76,7 @@ Two things that aren't optional:
 ```
 DATABASE_URL=...              # Neon's connection string, verbatim (includes ?sslmode=require&channel_binding=require)
 
-JWT_SECRET_KEY=...            # openssl rand -hex 32 — do not reuse the dev default
+JWT_SECRET_KEY=...            # openssl rand -hex 32. The app refuses to boot with < 32 chars or a placeholder (M-11)
 JWT_ALGORITHM=HS256
 JWT_EXPIRE_MINUTES=60
 
@@ -97,7 +97,19 @@ QDRANT_URL=...                # e.g. https://xxxx.aws.cloud.qdrant.io
 QDRANT_API_KEY=...
 
 CORS_ALLOWED_ORIGINS=https://your-app.vercel.app   # set after step 2, once you have the real URL
+
+LOG_LEVEL=INFO                # DEBUG only for short diagnostics
+TRUSTED_PROXY_HOPS=1          # proxies appending to X-Forwarded-For; rate limits key on the client IP this finds (verify below)
 ```
+
+**Verify `TRUSTED_PROXY_HOPS`** once per platform: set `LOG_LEVEL=DEBUG`
+temporarily, send one fake entry, e.g.
+`curl -H "X-Forwarded-For: 203.0.113.9" https://<app>.onrender.com/health`,
+and find `client_ip_resolved xff_entries=N` in the logs. Only the count is
+logged. Set `TRUSTED_PROXY_HOPS=N-1`. Too small is safe (callers share a
+bucket); too large lets clients spoof their IP. Note `/health` is not
+rate-limited, so the log line comes from a rate-limited route such as
+`POST /api/v1/auth/login` with an empty body.
 
 Free-tier note carried over from the earlier free-tier analysis: Render's free
 web service sleeps after 15 minutes idle (30–60s cold start on the next

@@ -30,4 +30,20 @@ RUN python -m nltk.downloader -d /usr/local/share/nltk_data punkt_tab averaged_p
 
 COPY . .
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+# Non-root (P1-14). A home directory because PaddleOCR downloads its models to
+# ~/.paddleocr on first use, and that must be writable by the app user.
+RUN useradd --create-home --uid 10001 app && chown -R app:app /app
+USER app
+
+# Liveness only: /health does not touch the database or Qdrant, so a slow
+# dependency does not get a healthy process restarted. Render does its own
+# health checks; this serves docker compose and any other runtime.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+    CMD python -c "import os, urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.environ.get(\"PORT\", \"8000\")}/health', timeout=4)" || exit 1
+
+# The production command, so a deploy that forgets the Docker Command setting
+# runs migrations + one worker instead of a dev server. Before (P1-14) this was
+# `uvicorn ... --reload`: a file watcher in production, and Render silently
+# fell back to it whenever the Docker Command field was left blank.
+# docker-compose.yml overrides it with --reload for local development.
+CMD ["sh", "scripts/render-start.sh"]
