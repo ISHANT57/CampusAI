@@ -98,9 +98,16 @@ LOG_LEVEL=INFO
 #   TRIAL_RUNS_PER_IDENTITY (24 h), TRIAL_RUNS_PER_IP (24 h),
 #   TRIAL_GLOBAL_DAILY_RUNS (UTC day) -- the global one bounds the daily bill
 #   whatever else happens; TRIAL_TOOLS and TRIAL_MAX_TOKENS bound each run.
-# The per-IP limit is only as good as the client IP the app sees behind the
-# proxy (tracked as M-04). Size TRIAL_GLOBAL_DAILY_RUNS to what you can afford.
+# Size TRIAL_GLOBAL_DAILY_RUNS to what you can afford.
 # HOSTED_API_KEY=
+
+# --- Client IP behind the proxy (M-04) --------------------------------------
+# How many proxies APPEND to X-Forwarded-For in front of the app. Per-IP rate
+# limits and the trial per-IP quota use the entry this many places from the
+# right; everything to its left is client-written and ignored. Default 1.
+# Too small is safe (users behind the proxy share one bucket); too large lets
+# clients spoof their IP. Verify after deploy (section 3).
+# TRUSTED_PROXY_HOPS=1
 ```
 
 ⚠️ `DATABASE_URL` must use `postgresql+psycopg://`. Neon's dashboard copies
@@ -124,6 +131,17 @@ curl -N -b "cb_identity=<from above>" \
   https://<app>.onrender.com/api/v1/runs/<id>/events
 ```
 
+**Verify `TRUSTED_PROXY_HOPS`** (once per platform). Set `LOG_LEVEL=DEBUG`
+temporarily, then send ONE fake entry:
+
+```bash
+curl -s -H "X-Forwarded-For: 203.0.113.9" https://<app>.onrender.com/api/v1/identity >/dev/null
+```
+
+Find `client_ip_resolved xff_entries=N` in the logs (only the count is logged,
+never addresses). Your fake entry is one of the N; the proxies added the rest,
+so set `TRUSTED_PROXY_HOPS=N-1`. Then set `LOG_LEVEL` back to `INFO`.
+
 Without `HOSTED_API_KEY`, omitting `byok` returns **400
 `hosted_unconfigured`** — the intended BYOK-only behaviour.
 
@@ -133,7 +151,7 @@ Without `HOSTED_API_KEY`, omitting `byok` returns **400
 
 | Control | Where |
 |---|---|
-| Rate limiting | `10/min` create, `120/min` read, keyed per browser not per IP |
+| Rate limiting | `10/min` create per browser identity (header, query or cookie token), plus `60/min` create per IP; `120/min` read; `20/min` new identities per IP. Client IP is taken from X-Forwarded-For counting `TRUSTED_PROXY_HOPS` entries from the right (see below) |
 | Ownership (IDOR) | run reads require the identity that created them; 404 not 403 |
 | Credential redaction | on **write**, so keys never reach Postgres |
 | SSRF | provider base URLs and `web_read` resolve hosts and reject non-public addresses |

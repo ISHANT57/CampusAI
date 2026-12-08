@@ -38,7 +38,12 @@ export async function ensureIdentity(): Promise<string> {
       // one is allowed, returning the SAME identity rather than a new one.
       credentials: "include",
     })
-      .then((r) => r.json())
+      .then((r) => {
+        // A 429 (too many new sessions from this network) has no token. Without
+        // this check the string "undefined" would be stored as the identity.
+        if (!r.ok) throw new Error(`identity request failed: ${r.status}`);
+        return r.json();
+      })
       .then((d: { token: string }) => {
         try {
           localStorage.setItem(KEY, d.token);

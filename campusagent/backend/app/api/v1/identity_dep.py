@@ -30,6 +30,7 @@ from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel
 
 from app.core.identity import COOKIE_NAME, MAX_AGE_SECONDS, Identity, resolve_or_issue
+from app.core.rate_limit import check_mint_allowed
 
 router = APIRouter(prefix="/identity", tags=["identity"])
 
@@ -48,6 +49,8 @@ def current_identity(request: Request, response: Response) -> Identity:
     counts against an identity says so in its signature."""
     identity, is_new = resolve_or_issue(token_from_request(request))
     if is_new:
+        # Minting is what a script rotating identities needs; cap it per IP.
+        check_mint_allowed(request)
         # Still set the cookie for browsers that accept it — a bonus path, not
         # the one the app depends on. SameSite=None+Secure only over HTTPS;
         # see the long note in the previous cookie fix for why the scheme
