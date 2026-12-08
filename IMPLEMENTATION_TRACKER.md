@@ -24,12 +24,17 @@
 | M-00a | — | all | ✅ done | CampusAI `main` | CI-equivalent for both repos, plus the CampusBrain full suite | [baselines/](baselines/) |
 | M-01 | P0 | Agent | ✅ merged (CampusAgent#18) | `campusai/m01-calculator-dos` @ `be21938` | ruff ✅ · mypy ✅ · pytest **360 passed** (was 337; +23) | see M-01 notes below |
 | M-02 | P0 | Brain | ✅ merged (CampusBrain#11) | `campusai/m02-no-silent-vector-deletion` @ `e02d8d8` | ruff ✅ · new tests 13/13 (incl. real Qdrant) · full suite 151 passed / 11 failed, the same 11 as the baseline | see M-02 notes below |
-| M-00b | — | both | ⏳ next-up candidate | — | — | frontend baselines |
-| M-03 | P0 | Agent | ✅ done · PR CampusAgent#19 (awaiting merge) | `campusai/m03-trial-quota` | migration up/down/up ✅ · ruff ✅ · mypy ✅ · pytest **371 passed** (+11) · red phase: 4 tests failed on the old code | see M-03 notes |
-| M-04 | P0 | Agent | ⏳ | — | — | rate-limit key |
-| M-05 | P0 | Agent | ⏳ | — | — | SSRF IP pinning |
-| M-06 | P0 | Brain | ✅ merged (CampusBrain#12) | `campusai/m06-chat-visibility` | migration up/down/up ✅ · ruff ✅ · CI-sim 97 passed · new tests 12/12 on real PG · full suite 155 passed / 8 failed (a subset of the baseline 11) | see M-06 notes below |
-| M-07 | P1 | Brain | ⏳ | — | — | fix test isolation, so that the baseline's 11 failures go to 0 |
+| M-00b | — | both | ⏳ | — | — | frontend baselines |
+| M-03 | P0 | Agent | ✅ merged (CampusAgent#19, imported) | — | 371 passed (+11) · red: 4 failed on old code | see M-03 notes |
+| M-04 | P0 | Agent | ✅ merged (CampusAI#31) | `fix/m04-rate-limit-identity` | ruff ✅ · mypy ✅ · **384 passed** · frontend tsc/eslint/vitest 25 ✅ · red: 5/6 new HTTP tests failed on old code; rotating identities got **200** runs/min accepted vs a 10/min limit, now 60 | header/query/cookie identity key; 20/min mint per IP; 60/min per-IP run ceiling; X-Forwarded-For counted from the right (`TRUSTED_PROXY_HOPS`) |
+| M-05 | P0 | Agent | ✅ merged (CampusAI#32) | `fix/m05-ssrf-ip-pinning` | **402 passed** · red: both rebinding tests read `INTERNAL-SECRET-169` from a local server on old code | `core/net_guard.py`: connect-time pinned httpcore backend for `web_read` and OpenAI-compatible providers; closes P1-9 echo path |
+| M-06 | P0 | Brain | ✅ merged (CampusBrain#12) | `campusai/m06-chat-visibility` | see notes | per-org chat visibility |
+| M-07 | P1 | Brain | ✅ merged (CampusAI#33) | `fix/m07-brain-test-isolation` | full suite **181 passed, 0 skipped** locally; GitHub CI with Postgres+Qdrant+moto services: 180 passed, 1 skipped (fixed in M-08) · before: 8 failed, 3 skipped | limiter reset fixture; real second org (+positive control) in cross-tenant test; seeded doc; CI runs the whole suite; also P1-2 |
+| M-08 | P1 | Brain | ✅ merged (CampusAI#34) | `fix/m08-search-bounds` | **192 passed, 0 skipped**, also on a freshly created empty DB; CI 192 passed | P1-12: `/search` query ≤2000, top_k ≤50; retrieval query folds last 2 user turns (≤600 chars); prompt history ≤8,000 chars. P1-2 (`audit-logs` 500) fixed in M-07 |
+| M-11 | P1 | Brain | ✅ merged (CampusAI#37) | `fix/m11-brain-hardening` | ruff ✅ · **211 passed** · image built (3.46 GB) and booted: healthy, user `app`, no `--reload`, `/health` ok | P1-5 upload 411/413 before parse; P1-13 PyJWT 2.15.1, secret ≥32 chars; P1-14 non-root + HEALTHCHECK + prod CMD; P1-16 client IP; `.gitattributes` LF (CRLF broke boot on Windows) |
+| M-16 | P1 | Agent | ✅ merged (CampusAI#35) | `feat/m16-agent-concurrency` | **414 passed** (+12) · frontend ✅ | P1-6/P1-7: run admission (8, 503+Retry-After), SSE rate limit + 4/identity, 100 total; periodic reaper excluding live runs; graceful shutdown marks runs interrupted |
+| M-17 | P1 | Agent | see PR CampusAI#36 | `feat/m17-budgets` | **423 passed** rebased on M-16 | P1-15: per-tool ceiling enforced; cost computed from catalogue/`HOSTED_PRICE_*` prices, `runs.cost_usd` NULL when unknown (no prices invented) |
+| M-DEP | — | both | see PR CampusAI#38 | `feat/mdep-campusai-deploy` | `copy_qdrant.py` tested between two local Qdrant clusters (600/600, refusal on rerun); Render CLI validate **not run** (not installed) | `render.yaml`, `docs/deploy/RUNBOOK.md`, `scripts/deploy/{copy_qdrant.py,smoke.sh}` |
 
 ## Milestone notes
 
@@ -134,13 +139,13 @@ Count-then-insert is serialised for trial runs by `pg_advisory_xact_lock`.
 
 ## Open blockers and decisions for the owner
 
-None open. Decisions 1–3 were answered on 2026-12-08 (see the M-06 notes).
-
-**Before merging #12 to production:** confirm that the org mapped by `SERVICE_API_KEY_ORG_ID` on Render is one of the backfilled `public` orgs. If it is not, the agent's knowledge tools will get 403.
+- **Deploying the new stack** needs the owner: provider dashboards, production credentials for the one-time copy. Follow `docs/deploy/RUNBOOK.md`; nothing has been created on any provider.
+- **Prices** for cost tracking (M-17) are intentionally empty. Fill a model's `pricing` in `catalogue.json` (or `HOSTED_PRICE_*`) from the vendor's pricing page when needed.
+- **Merging policy:** "finish everything" (2026-12-08) was taken as approval to merge milestone PRs once CI is green. Say so if PRs should wait for review instead.
 
 ## Next task
 
-**M-03 (CampusAgent):** wire a real `quota_check` into `POST /runs` for trial mode. This means a `hosted_usage` table (or counting `runs` rows per identity and IP per day), enforcing `trial_tools`, and the trial token cap. Test it at the HTTP layer **without** monkeypatching `resolve`.
+Stage 2 continues with M-09 (Postgres↔Qdrant consistency), M-10 (document lifecycle API) and M-12/M-13 (evaluation dataset and retrieval harness). Then Stage 3: M-18 (durable run queue), M-19, M-20.
 
 ## Merges (2026-12-08, owner-approved)
 - CampusAgent #18 (M-01) and CampusBrain #11 (M-02) were merged.
