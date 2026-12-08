@@ -12,6 +12,7 @@ default is a secret that silently works in dev and silently fails in prod.
 
 from __future__ import annotations
 
+from decimal import Decimal
 from functools import lru_cache
 from typing import Literal
 
@@ -92,6 +93,10 @@ class Settings(BaseSettings):
     max_tokens_per_run: int = Field(default=120_000, ge=1000)
     max_wall_clock_seconds: int = Field(default=300, ge=10)
     max_calls_per_tool: int = Field(default=4, ge=1)
+    # USD per run. Only enforced for a model whose price is known (catalogue
+    # `pricing`, or HOSTED_PRICE_* for the trial). Unset = no money ceiling;
+    # the token ceiling still applies.
+    max_cost_usd_per_run: Decimal | None = Field(default=None, gt=0)
 
     # -- Admission control (M-16, core/run_slots.py) -------------------------
     # Runs executing at once in this process. Each holds a thread and a DB
@@ -137,6 +142,12 @@ class Settings(BaseSettings):
     trial_global_daily_runs: int = Field(default=100, ge=0)
     trial_max_steps: int = Field(default=4, ge=1)
     trial_max_tokens: int = Field(default=25_000, ge=1000)
+    trial_max_cost_usd: Decimal | None = Field(default=None, gt=0)
+    # The hosted model's price, USD per million tokens, copied from the
+    # vendor's pricing page for the plan in use. Leave unset on a free tier:
+    # cost is then recorded as unknown rather than as a made-up number.
+    hosted_price_input_per_mtok: Decimal | None = Field(default=None, ge=0)
+    hosted_price_output_per_mtok: Decimal | None = Field(default=None, ge=0)
     # web_search also costs Tavily quota (1,000/month free). knowledge_search
     # and calculator are also the honest demo — they are what makes this
     # visibly different from a chatbot.

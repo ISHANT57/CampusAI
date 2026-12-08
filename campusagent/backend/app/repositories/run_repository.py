@@ -15,6 +15,7 @@ putting its equivalent constant at the endpoint instead.
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from decimal import Decimal
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -117,8 +118,11 @@ class RunRepository:
         status: RunStatus,
         answer: str | None = None,
         error: str | None = None,
+        cost_usd: Decimal | None = None,
     ) -> None:
         run.status = status.value
+        # NULL when the model's price is unknown (M-17): 0 would claim "free".
+        run.cost_usd = cost_usd
         # The final answer is model-generated and the error often carries
         # provider context — both can quote a credential.
         run.final_answer = redact(answer) if answer else None

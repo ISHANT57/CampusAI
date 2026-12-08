@@ -17,7 +17,7 @@ A chatbot answers from one prompt; a RAG system answers from one retrieval. This
 
 - **Agent loop**: one readable, synchronous loop (`backend/app/agent/loop.py`) that never raises. Provider outages, bad tool calls and exhausted budgets all end as a recorded run with whatever the agent found.
 - **Six tools**: `knowledge_search`, `knowledge_list_documents` and `knowledge_read_document` (via CampusBrain), `web_search` (Tavily), `web_read` (built-in HTML fetcher, or Firecrawl when configured), and a safe AST-based `calculator`.
-- **Run budget**: limits on steps, tokens and wall-clock time, with a warning to the model before it runs out.
+- **Run budget**: limits on steps, tokens, wall-clock time and calls per tool, plus an optional USD ceiling for models whose price is on record, with a warning to the model before it runs out. Each run's cost is recorded, or left empty when the price is unknown.
 - **Bring your own key**: 9 provider entries defined as data in `catalogue.json`. Gemini, Anthropic and OpenAI-compatible adapters cover Gemini, Groq, OpenRouter, GitHub Models, OpenAI, Anthropic, AgentRouter, Ollama and any custom endpoint. Custom URLs pass through an SSRF guard.
 - **Hosted trial mode**: anonymous identities with per-identity, per-IP and global daily limits. A failing user key never falls back to the hosted key.
 - **Live trace UI**: the run's steps stream to the browser over Server-Sent Events, with a sources rail, run history and provider settings.
@@ -95,7 +95,8 @@ Configuration lives in `backend/app/core/config.py`. The app checks it at startu
 | `HOSTED_PROVIDER`, `HOSTED_MODEL`, `HOSTED_API_KEY` | for trial mode | The key behind hosted trial runs (not in `.env.example`) |
 | `TAVILY_API_KEY` | for `web_search` | Tavily search |
 | `FIRECRAWL_API_KEY` | | Optional. `web_read` uses Firecrawl instead of the built-in fetcher |
-| `MAX_STEPS`, `MAX_TOKENS_PER_RUN`, `MAX_WALL_CLOCK_SECONDS`, `MAX_CALLS_PER_TOOL` | | Run budget |
+| `MAX_STEPS`, `MAX_TOKENS_PER_RUN`, `MAX_WALL_CLOCK_SECONDS`, `MAX_CALLS_PER_TOOL`, `MAX_COST_USD_PER_RUN` | | Run budget. The cost ceiling applies only when the model's price is known |
+| `HOSTED_PRICE_INPUT_PER_MTOK`, `HOSTED_PRICE_OUTPUT_PER_MTOK`, `TRIAL_MAX_COST_USD` | | The hosted model's price (USD per million tokens) from the vendor's pricing page for your plan. Leave unset on a free tier; cost is then recorded as unknown |
 | `TRIAL_RUNS_PER_IDENTITY`, `TRIAL_RUNS_PER_IP`, `TRIAL_GLOBAL_DAILY_RUNS`, `TRIAL_MAX_STEPS`, `TRIAL_MAX_TOKENS`, `TRIAL_TOOLS` | | Trial limits |
 | `BYOK_SESSION_TTL_MINUTES`, `BYOK_ALLOW_CUSTOM_BASE_URL`, `BYOK_ALLOW_LOOPBACK` | | Bring-your-own-key options. Keep loopback off in production |
 | `MAX_CONCURRENT_RUNS`, `MAX_STREAMS_PER_IDENTITY`, `MAX_STREAMS_TOTAL`, `REAPER_INTERVAL_SECONDS` | `8`, `4`, `100`, `300` | Admission control: runs and live streams at once in this one process; beyond them, 503 (runs) or 429 (streams) with Retry-After |

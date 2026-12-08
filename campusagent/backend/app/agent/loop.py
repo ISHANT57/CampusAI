@@ -272,7 +272,16 @@ def execute_run(
         )
         emit("tool_call", {"tool": call.name, "arguments": call.arguments})
 
-        result = executor.execute(call.name, call.arguments)
+        if budget.tool_call_allowed(call.name):
+            budget.record_tool_call(call.name)
+            result = executor.execute(call.name, call.arguments)
+        else:
+            # Refused, not crashed: the model reads this as an observation and
+            # can answer from what it has or use another tool (M-17).
+            result = ToolResult.failure(
+                f"{call.name} has already been called {budget.max_calls_per_tool} times in "
+                "this run, which is its limit. Answer from what you have, or use a different tool."
+            )
 
         repo.add_step(
             run, StepKind.OBSERVATION.value, tool_name=call.name,
@@ -351,7 +360,7 @@ def _finish(
     answer: str | None = None,
     error: str | None = None,
 ) -> RunResult:
-    repo.finish(run, status, answer=answer, error=error)
+    repo.finish(run, status, answer=answer, error=error, cost_usd=budget.cost_usd)
     return RunResult(
         run_id=run.id,
         status=status,
