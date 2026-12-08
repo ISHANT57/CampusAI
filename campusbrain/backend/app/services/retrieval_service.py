@@ -40,7 +40,10 @@ def semantic_search(org_id: int, query: str, top_k: int = 5) -> list[dict]:
     """Embed the query and return the top-k nearest chunks from this org's
     collection only. Cross-org isolation is structural: we only ever query
     org_{org_id}'s collection, never another's."""
-    vector_store.ensure_collection(org_id)  # no-op if it exists; empty search if org never uploaded
+    # Read path: never creates or deletes a collection (M-02). An org that has
+    # never uploaded has nothing to search; a dimension mismatch raises.
+    if not vector_store.collection_ready_for_search(org_id):
+        return []
     query_vector = _embed_query(query)
 
     hits = vector_store.get_client().search(

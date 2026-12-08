@@ -29,6 +29,10 @@ Usage (from the repo root, with backend/.env populated):
     python tools/ingest.py ./docs --reindex       # force re-index everything
     python tools/ingest.py ./docs --org-id 1
     python tools/ingest.py ./docs --dry-run       # scan + report, change nothing
+    python tools/ingest.py --recreate-collection --org-id 1 --yes
+                                                  # after an EMBEDDING_DIM change: drop and
+                                                  # rebuild the org's Qdrant collection, then
+                                                  # re-run with --reindex
 """
 
 import argparse
@@ -249,6 +253,35 @@ def forget(db, pattern: str, org_id: int, apply: bool) -> list[str]:
     return removed
 
 
+def recreate_collection_cmd(org_id: int, apply: bool) -> int:
+    """Explicit, previewed rebuild of an org's vector collection (M-02).
+
+    Before M-02 this happened silently inside every search whenever the
+    configured dimension differed from the stored one. It is destructive, so
+    it now exists only here, behind --yes, with the cost shown first.
+    """
+    from app.infrastructure import vector_store
+    from app.infrastructure.embeddings.provider import get_embedding_provider
+
+    name = vector_store.collection_name(org_id)
+    client = vector_store.get_client()
+    configured = get_embedding_provider().dimension
+    if client.collection_exists(name):
+        existing = client.get_collection(name).config.params.vectors.size
+        points = client.count(collection_name=name, exact=True).count
+        print(f"\nCollection {name}: {points} vector(s) at {existing}-d; configured: {configured}-d.")
+    else:
+        print(f"\nCollection {name} does not exist; it will be created at {configured}-d.")
+    if not apply:
+        print("Preview only: nothing was changed. Re-run with --yes to drop and recreate.\n")
+        return 0
+    dropped = vector_store.recreate_collection(org_id)
+    print(f"Recreated {name} at {configured}-d; dropped {dropped} vector(s).")
+    print("Search is empty for this org until you re-index: "
+          f"python tools/ingest.py <folder> --org-id {org_id} --reindex\n")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Preload a folder of documents into the app's Postgres + Qdrant.",
@@ -263,9 +296,16 @@ def main() -> int:
         "vectors, chunks and metadata. Lists matches and changes nothing unless --yes.",
     )
     parser.add_argument(
+        "--recreate-collection",
+        action="store_true",
+        help="DESTRUCTIVE: drop the org's Qdrant collection and recreate it at the configured "
+        "EMBEDDING_DIM. The only supported way to change embedding size; the app never does "
+        "this on its own. Previews unless --yes. Re-index afterwards with --reindex.",
+    )
+    parser.add_argument(
         "--yes",
         action="store_true",
-        help="actually perform --forget's deletion (it previews by default)",
+        help="actually perform --forget / --recreate-collection (both preview by default)",
     )
     parser.add_argument(
         "--org-id",
@@ -289,6 +329,9 @@ def main() -> int:
         help="also store original files in object storage (off by default; see module docstring)",
     )
     args = parser.parse_args()
+
+    if args.recreate_collection:
+        return recreate_collection_cmd(args.org_id, apply=args.yes)
 
     if args.forget:
         db = SessionLocal()
