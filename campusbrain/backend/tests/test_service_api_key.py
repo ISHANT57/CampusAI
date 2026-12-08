@@ -29,10 +29,32 @@ class FakeRequest:
         self.headers = headers
 
 
+class OrgOnlyDB:
+    """A session that can look up organizations and NOTHING else. Any other
+    access (e.g. the users table via the JWT branch) raises."""
+
+    def __init__(self, visibility: str | None = "public"):
+        self.visibility = visibility
+        self.lookups: list = []
+
+    def get(self, model, ident):
+        from app.models.organization import Organization
+
+        if model is not Organization:
+            raise AssertionError(f"key path must not read {model.__name__}")
+        self.lookups.append(ident)
+        if self.visibility is None:
+            return None
+        return Organization(id=ident, name="Org", slug="org", chat_visibility=self.visibility)
+
+    def __getattr__(self, name):
+        raise AssertionError(f"key path must not call db.{name}")
+
+
 # --- the new path -----------------------------------------------------------
 
 def test_valid_api_key_resolves_to_the_configured_org(service_key_enabled):
-    principal = dependencies.require_search_access(x_api_key=VALID_KEY, credentials=None, db=None)
+    principal = dependencies.require_search_access(x_api_key=VALID_KEY, credentials=None, db=OrgOnlyDB())
     assert principal.org_id == 1
     assert principal.user_id is None  # no user row for a machine caller -- must not be guessed at
 
@@ -43,10 +65,32 @@ def test_wrong_api_key_is_rejected(service_key_enabled):
     assert e.value.status_code == 401
 
 
-def test_api_key_path_never_touches_the_database(service_key_enabled):
-    # db=None would raise AttributeError if the key path fell through to the
-    # JWT branch. Passing None is the assertion.
-    assert dependencies.require_search_access(x_api_key=VALID_KEY, credentials=None, db=None).org_id == 1
+def test_api_key_path_reads_only_the_organization(service_key_enabled):
+    # Before M-06 this path touched no table at all. It now reads exactly one
+    # organizations row (to check chat_visibility) and still never touches
+    # users: OrgOnlyDB raises on anything else.
+    db = OrgOnlyDB()
+    assert dependencies.require_search_access(x_api_key=VALID_KEY, credentials=None, db=db).org_id == 1
+    assert db.lookups == [1]
+
+
+# --- M-06: the key is a public-surface credential ---------------------------
+
+def test_api_key_is_refused_for_a_private_org(service_key_enabled):
+    """The agent uses this key on behalf of ANONYMOUS users. If it could read a
+    private org, making the org private would close /chat but leave the same
+    documents readable through the agent."""
+    with pytest.raises(HTTPException) as e:
+        dependencies.require_search_access(
+            x_api_key=VALID_KEY, credentials=None, db=OrgOnlyDB("authenticated")
+        )
+    assert e.value.status_code == 403
+
+
+def test_api_key_is_refused_when_its_org_does_not_exist(service_key_enabled):
+    with pytest.raises(HTTPException) as e:
+        dependencies.require_search_access(x_api_key=VALID_KEY, credentials=None, db=OrgOnlyDB(None))
+    assert e.value.status_code == 403
 
 
 def test_feature_is_off_when_unconfigured(monkeypatch):
