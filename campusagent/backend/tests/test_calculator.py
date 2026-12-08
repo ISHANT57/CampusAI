@@ -69,6 +69,88 @@ def test_rejects_resource_exhaustion_via_exponent():
         evaluate("2 ** 10000000")
 
 
+@pytest.mark.parametrize(
+    "expr",
+    [
+        # Each `**` has a literal exponent <= 100, so a literal-only check
+        # passes them, but exponents multiply when powers nest.
+        "(9 ** 99) ** 99",                  # ~9.4k digits: also breaks int->str
+        "((9 ** 99) ** 99) ** 99",          # ~925k digits
+        "((((9 ** 99) ** 99) ** 99) ** 99)",  # ~9e7 digits: freezes the process
+        "(2 * 9 ** 99) ** 99",              # nesting hidden behind a product
+        "9 ** 99 * 9 ** 99 * 9 ** 99 * 9 ** 99 * 9 ** 99 * 9 ** 99 * 9 ** 99 * 9 ** 99 * 9 ** 99 * 9 ** 99 * 9 ** 99",
+    ],
+)
+def test_rejects_results_too_large_to_be_arithmetic(expr):
+    """M-01 / P0-1: bound the size of the result, not just the literal exponent."""
+    with pytest.raises(UnsafeExpression):
+        evaluate(expr)
+
+
+def test_oversized_result_is_rejected_before_it_is_computed():
+    """The bound must be checked BEFORE the big-int operation runs. Big-int
+    arithmetic holds the GIL, so the executor's 5 s timeout cannot interrupt it.
+    The only defence is never starting it."""
+    import time
+
+    start = time.perf_counter()
+    with pytest.raises(UnsafeExpression):
+        evaluate("((((9 ** 99) ** 99) ** 99) ** 99)")
+    assert time.perf_counter() - start < 0.5
+
+
+def test_large_but_reasonable_results_still_work():
+    assert evaluate("2 ** 100") == 1267650600228229401496703205376
+    assert evaluate("(10 ** 50) * (10 ** 50)") == 10 ** 100
+    assert evaluate("-(2 ** 64) + 1") == -(2 ** 64) + 1
+
+
+@pytest.mark.parametrize(
+    "expr",
+    [
+        "(-8) ** 0.5",      # Python returns a complex number here
+        "1e308 * 10",       # float overflow to inf: no exception is raised
+        "1e308 + 1e308",
+        "1e308 * 10 - 1e308 * 10",  # inf - inf = nan
+    ],
+)
+def test_results_that_cannot_be_stored_are_rejected(expr):
+    """complex, inf and nan cannot be written to the steps.output JSONB column
+    (Postgres rejects 'Infinity'/'NaN', and json cannot encode complex), so the
+    tool must fail cleanly here, not crash the run when the step is persisted."""
+    with pytest.raises(ValueError):
+        evaluate(expr)
+    r = calculator(CalculatorArgs(expression=expr))
+    assert r.ok is False
+
+
+@pytest.mark.parametrize(
+    "expr,expected",
+    [
+        ("1 < 2 < 3", True),
+        ("3 > 2 > 2", False),
+        ("0 or 5", 5),            # Python BoolOp semantics: returns the operand
+        ("0 and 5", 0),
+        ("not 0", True),
+        ("-5 // 2", -3),
+        ("-5 % 3", 1),
+        ("sum(1, 2, 3)" , None),  # TypeError in Python (sum takes an iterable)
+        ("min(3, 1, 2)", 1),
+        ("floor(2.7) + ceil(2.1)", 5),
+        ("2 ** -1", 0.5),
+        ("+3", 3),
+    ],
+)
+def test_interpreter_matches_python_semantics(expr, expected):
+    """The evaluator no longer calls eval(); these pin it to Python's semantics
+    so the rewrite changes safety, not meaning."""
+    if expected is None:
+        with pytest.raises(TypeError):
+            evaluate(expr)
+    else:
+        assert evaluate(expr) == expected
+
+
 def test_rejects_non_literal_exponent():
     with pytest.raises(UnsafeExpression):
         evaluate("2 ** (5 * 100)")
