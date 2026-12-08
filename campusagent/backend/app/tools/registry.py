@@ -107,6 +107,18 @@ class ToolRegistry:
     def names(self) -> list[str]:
         return list(self._tools)
 
+    def subset(self, names: tuple[str, ...] | list[str]) -> ToolRegistry:
+        """A registry holding only `names`, for runs that may not use every
+        tool (trial mode). Unknown names are ignored rather than raising: a
+        typo in TRIAL_TOOLS must shrink the tool set, never widen it.
+
+        The model is shown only these tools' specs, AND the executor can only
+        dispatch to them, so a model that names a hidden tool anyway gets
+        "unknown tool" rather than an execution."""
+        sub = ToolRegistry()
+        sub._tools = {n: t for n, t in self._tools.items() if n in set(names)}
+        return sub
+
     def specs(self) -> list[ToolSpec]:
         """What the LLM sees. The only bridge between the tool layer and the
         provider layer, and it goes one way."""

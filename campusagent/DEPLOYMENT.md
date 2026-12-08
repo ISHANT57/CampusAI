@@ -92,9 +92,14 @@ CORS_ALLOWED_ORIGIN_REGEX=^https://campusagent-[a-z0-9-]+\.vercel\.app$
 TAVILY_API_KEY=
 LOG_LEVEL=INFO
 
-# --- Hosted trial: LEAVE UNSET -----------------------------------------------
-# Setting this enables trial mode, which currently has NO QUOTA ENFORCEMENT.
-# Anyone could exhaust the key. Do not set it until P3 ships.
+# --- Hosted trial: optional --------------------------------------------------
+# Setting this enables trial mode. Since M-03 the quota IS enforced, counted
+# from the runs table under an advisory lock (app/core/quota.py):
+#   TRIAL_RUNS_PER_IDENTITY (24 h), TRIAL_RUNS_PER_IP (24 h),
+#   TRIAL_GLOBAL_DAILY_RUNS (UTC day) -- the global one bounds the daily bill
+#   whatever else happens; TRIAL_TOOLS and TRIAL_MAX_TOKENS bound each run.
+# The per-IP limit is only as good as the client IP the app sees behind the
+# proxy (tracked as M-04). Size TRIAL_GLOBAL_DAILY_RUNS to what you can afford.
 # HOSTED_API_KEY=
 ```
 

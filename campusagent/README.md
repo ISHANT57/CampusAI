@@ -17,7 +17,7 @@ A chatbot answers from one prompt; a RAG system answers from one retrieval. This
 
 - **Agent loop**: one readable, synchronous loop (`backend/app/agent/loop.py`) that never raises. Provider outages, bad tool calls and exhausted budgets all end as a recorded run with whatever the agent found.
 - **Six tools**: `knowledge_search`, `knowledge_list_documents` and `knowledge_read_document` (via CampusBrain), `web_search` (Tavily), `web_read` (built-in HTML fetcher, or Firecrawl when configured), and a safe AST-based `calculator`.
-- **Run budget**: limits on steps, tokens, wall-clock time and calls per tool, with a warning to the model before it runs out.
+- **Run budget**: limits on steps, tokens and wall-clock time, with a warning to the model before it runs out.
 - **Bring your own key**: 9 provider entries defined as data in `catalogue.json`. Gemini, Anthropic and OpenAI-compatible adapters cover Gemini, Groq, OpenRouter, GitHub Models, OpenAI, Anthropic, AgentRouter, Ollama and any custom endpoint. Custom URLs pass through an SSRF guard.
 - **Hosted trial mode**: anonymous identities with per-identity, per-IP and global daily limits. A failing user key never falls back to the hosted key.
 - **Live trace UI**: the run's steps stream to the browser over Server-Sent Events, with a sources rail, run history and provider settings.
@@ -49,7 +49,7 @@ flowchart LR
 ```
 
 1. `POST /api/v1/runs` creates a run and runs the agent as a FastAPI background task in the same process. There is no queue or worker.
-2. Each turn, the provider manager's LLM chooses a tool or gives an answer. The tool executor validates arguments against the tool's Pydantic model, enforces timeouts and per-tool call limits, and returns an observation.
+2. Each turn, the provider manager's LLM chooses a tool or gives an answer. The tool executor validates arguments against the tool's Pydantic model, enforces timeouts, and returns an observation.
 3. Every thought, tool call, observation and answer is written to the `steps` table. The next prompt is built from these rows, and the SSE endpoint and the evaluation metrics both read from them too.
 4. `backend/app/tools/knowledge.py` is the only module that knows about CampusBrain. It maps CampusBrain's responses to this repo's own types, so the retrieval backend can be swapped by changing that one file.
 
