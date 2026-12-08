@@ -42,10 +42,11 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from app.api.v1.identity_dep import current_identity
+from app.core.client_ip import client_ip
 from app.core.database import SessionLocal, get_db
 from app.core.identity import Identity, hash_ip
 from app.core.quota import make_quota_check, trial_creation_lock
-from app.core.rate_limit import RUN_CREATE_LIMIT, RUN_READ_LIMIT, limiter
+from app.core.rate_limit import RUN_CREATE_IP_LIMIT, RUN_CREATE_LIMIT, RUN_READ_LIMIT, ip_key, limiter
 from app.llm.manager import ByokConfig, Mode, NoProviderAvailable, RunContext, resolve
 from app.models.run import RunStatus
 from app.repositories.run_repository import UNSCOPED, RunRepository
@@ -156,6 +157,7 @@ class RunView(BaseModel):
 
 @router.post("", response_model=CreateRunResponse, status_code=status.HTTP_202_ACCEPTED)
 @limiter.limit(RUN_CREATE_LIMIT)
+@limiter.limit(RUN_CREATE_IP_LIMIT, key_func=ip_key)
 def create_run(
     # `request` is required by slowapi's decorator, which reads it positionally
     # — removing it breaks the limiter at import time, not at request time.
@@ -180,7 +182,8 @@ def create_run(
         byok=ByokConfig(**payload.byok.model_dump()) if payload.byok else None,
     )
 
-    ip_hash = hash_ip(request.client.host if request.client else None)
+    # client_ip, not request.client.host: the latter is spoofable (core/client_ip.py).
+    ip_hash = hash_ip(client_ip(request))
     quota_check = None
     if context.mode is Mode.TRIAL:
         # Held until the commit that inserts the run, so concurrent trial

@@ -115,31 +115,33 @@ def test_creating_runs_is_rate_limited(client, fake_resolution):
 def test_rate_limit_is_keyed_per_browser_not_per_ip(client, fake_resolution):
     """Campus NAT: an IP-keyed limit would treat the whole university as one
     caller — the exact failure Project 1 documented."""
+    from starlette.requests import Request
+
     from app.core.identity import COOKIE_NAME, issue
     from app.core.rate_limit import rate_limit_key
 
-    class FakeRequest:
-        def __init__(self, cookies):
-            self.cookies = cookies
+    def req(token):
+        cookie = f"{COOKIE_NAME}={token}".encode()
+        return Request({"type": "http", "headers": [(b"cookie", cookie)],
+                        "client": ("10.0.0.1", 1), "query_string": b""})
 
     a, b = issue(), issue()
-    assert rate_limit_key(FakeRequest({COOKIE_NAME: a.token})).startswith("id:")
-    assert rate_limit_key(FakeRequest({COOKIE_NAME: a.token})) != rate_limit_key(
-        FakeRequest({COOKIE_NAME: b.token})
-    )
+    assert rate_limit_key(req(a.token)).startswith("id:")
+    assert rate_limit_key(req(a.token)) != rate_limit_key(req(b.token))
 
 
 def test_a_forged_cookie_falls_back_to_ip_rather_than_escaping_limits(monkeypatch):
     # An attacker sending garbage must not be able to opt OUT of rate limiting.
+    from starlette.requests import Request
+
     from app.core.identity import COOKIE_NAME
     from app.core.rate_limit import rate_limit_key
 
-    monkeypatch.setattr("app.core.rate_limit.get_remote_address", lambda r: "1.2.3.4")
-
-    class FakeRequest:
-        cookies = {COOKIE_NAME: "forged.123.badsignature"}
-
-    assert rate_limit_key(FakeRequest()) == "ip:1.2.3.4"
+    monkeypatch.setattr("app.core.rate_limit.client_ip", lambda r: "1.2.3.4")
+    forged = f"{COOKIE_NAME}=forged.123.badsignature".encode()
+    for headers in ([(b"cookie", forged)], [(b"x-identity", b"forged.123.badsignature")]):
+        request = Request({"type": "http", "headers": headers, "client": ("10.0.0.1", 1), "query_string": b""})
+        assert rate_limit_key(request) == "ip:1.2.3.4"
 
 
 @pytest.fixture

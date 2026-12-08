@@ -139,6 +139,13 @@ class Settings(BaseSettings):
     # MUST stay false in production. See llm/url_guard.py.
     byok_allow_loopback: bool = False
 
+    # -- Client IP behind proxies (see core/client_ip.py) ---------------------
+    # How many proxies APPEND to X-Forwarded-For in front of the app. 1 = one
+    # edge proxy (Render's). 0 = the app is reached directly and the header is
+    # ignored. Too small is safe (users share a proxy's bucket); too large
+    # lets clients spoof their IP. Verify at deploy: DEPLOYMENT.md.
+    trusted_proxy_hops: int = Field(default=1, ge=0, le=5)
+
     @property
     def trial_tool_names(self) -> list[str]:
         return [t.strip() for t in self.trial_tools.split(",") if t.strip()]
