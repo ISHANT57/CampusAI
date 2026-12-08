@@ -17,11 +17,15 @@ services:
     build: ../backend
     env_file:
       - ../.env
+    # Dev server with reload. The image's own CMD is the production start
+    # script (P1-14); this is the one place --reload belongs.
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
     ports:
       - "8000:8000"
     volumes:
       - ../backend:/app
-      - paddleocr_models:/root/.paddleocr
+      # The image runs as the non-root `app` user, whose home this is.
+      - paddleocr_models:/home/app/.paddleocr
       # Read-only, and only in the dev stack: lets tools/ingest.py run inside
       # this container, which is the one place that already has libmagic,
       # unstructured and paddleocr installed. Not in docker-compose.prod.yml —

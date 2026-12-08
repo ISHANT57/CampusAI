@@ -181,30 +181,30 @@ def test_invalid_api_key_cannot_mint_a_rate_limit_bucket(service_key_enabled, mo
     time: unlimited password attempts on /auth/login and unmetered LLM spend on
     /chat. A wrong key must fall through to the IP bucket.
     """
-    monkeypatch.setattr("app.core.rate_limit.get_remote_address", lambda r: "9.9.9.9")
+    monkeypatch.setattr("app.core.rate_limit.client_ip", lambda r: "9.9.9.9")
 
     # Every attacker-chosen key must land in the SAME (IP) bucket.
     for attempt in ("random-1", "random-2", "", "  ", VALID_KEY + "x"):
-        assert rate_limit_key(FakeRequest({"X-API-Key": attempt})) == "9.9.9.9"
+        assert rate_limit_key(FakeRequest({"X-API-Key": attempt})) == "ip:9.9.9.9"
 
 
 def test_api_key_bucket_is_disabled_when_the_feature_is_off(monkeypatch):
     # With SERVICE_API_KEY unset, no header value may create a service bucket —
     # otherwise the empty-string comparison would match an empty header.
     monkeypatch.setattr(settings, "service_api_key", "")
-    monkeypatch.setattr("app.core.rate_limit.get_remote_address", lambda r: "9.9.9.9")
-    assert rate_limit_key(FakeRequest({"X-API-Key": ""})) == "9.9.9.9"
-    assert rate_limit_key(FakeRequest({"X-API-Key": "anything"})) == "9.9.9.9"
+    monkeypatch.setattr("app.core.rate_limit.client_ip", lambda r: "9.9.9.9")
+    assert rate_limit_key(FakeRequest({"X-API-Key": ""})) == "ip:9.9.9.9"
+    assert rate_limit_key(FakeRequest({"X-API-Key": "anything"})) == "ip:9.9.9.9"
 
 
 def test_requests_without_an_api_key_are_keyed_as_before(monkeypatch):
-    monkeypatch.setattr("app.core.rate_limit.get_remote_address", lambda r: "1.2.3.4")
-    assert rate_limit_key(FakeRequest({})) == "1.2.3.4"
+    monkeypatch.setattr("app.core.rate_limit.client_ip", lambda r: "1.2.3.4")
+    assert rate_limit_key(FakeRequest({})) == "ip:1.2.3.4"
 
 
 def test_jwt_bucketing_is_unchanged_by_the_api_key_path(service_key_enabled, monkeypatch):
     from app.core.security import create_access_token
 
-    monkeypatch.setattr("app.core.rate_limit.get_remote_address", lambda r: "1.2.3.4")
+    monkeypatch.setattr("app.core.rate_limit.client_ip", lambda r: "1.2.3.4")
     token = create_access_token(user_id=42, org_id=1, role="admin")
     assert rate_limit_key(FakeRequest({"Authorization": f"Bearer {token}"})) == "user:42"

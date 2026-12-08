@@ -22,6 +22,7 @@ from app.api.v1.documents import router as documents_router
 from app.api.v1.evaluation import router as evaluation_router
 from app.api.v1.search import router as search_router
 from app.api.v1.usage import router as usage_router
+from app.core.upload_limit import UploadSizeLimitMiddleware
 from app.core import database, metrics
 from app.core.config import settings
 from app.core.dependencies import SearchPrincipal, require_search_access
@@ -30,7 +31,7 @@ from app.core.rate_limit import limiter
 from app.infrastructure import storage, vector_store
 from app.services import ingestion_queue
 
-configure_logging()
+configure_logging(logging.getLevelName(settings.log_level.upper()))
 
 
 @asynccontextmanager
@@ -83,6 +84,11 @@ async def unhandled_errors_keep_cors(request: Request, call_next):
         logging.exception("Unhandled error on %s %s", request.method, request.url.path)
         return JSONResponse(status_code=500, content={"detail": "Internal server error"})
 
+
+# Size check on uploads before the multipart body is parsed (P1-5). Added
+# BEFORE CORS so CORS wraps it: a 413 without CORS headers would reach the
+# browser as "Failed to fetch" instead of a readable "file too large".
+app.add_middleware(UploadSizeLimitMiddleware)
 
 # CORS_ALLOWED_ORIGINS defaults to "*" for local dev (Vite dev server,
 # Codespaces forwarded URLs, arbitrary ports). A split-origin production

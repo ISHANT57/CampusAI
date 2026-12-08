@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.dependencies import SearchPrincipal, require_role, require_search_access
 from app.core.rate_limit import limiter
+from app.core.upload_policy import MAX_UPLOAD_SIZE_BYTES
 from app.infrastructure import storage
 from app.models.chunk import Chunk
 from app.models.document import Document, DocumentStatus
@@ -31,6 +32,8 @@ router = APIRouter(prefix="/documents", tags=["documents"])
 # already more than most consumers can use in one prompt, and enough to hurt a
 # 512Mi instance if several land at once.
 MAX_DOCUMENT_TEXT_CHARS = 250_000
+
+_READ_CHUNK_BYTES = 1024 * 1024
 
 
 # No rate limit here previously (P0-2's aggravating factor): an authenticated
@@ -54,7 +57,18 @@ async def upload(
     current_user: User = Depends(require_role(UserRole.ADMIN, UserRole.SUPER_ADMIN)),
     db: Session = Depends(get_db),
 ):
-    content = await file.read()
+    # Read in chunks with the cap applied as bytes arrive, not after the
+    # whole file is in memory (P1-5). UploadSizeLimitMiddleware has already
+    # refused a body whose Content-Length is too large; this is the backstop.
+    buffer = bytearray()
+    while chunk := await file.read(_READ_CHUNK_BYTES):
+        buffer.extend(chunk)
+        if len(buffer) > MAX_UPLOAD_SIZE_BYTES:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail=f"File exceeds max size of {MAX_UPLOAD_SIZE_BYTES} bytes",
+            )
+    content = bytes(buffer)
     try:
         document = upload_document(
             db,

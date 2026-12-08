@@ -3,14 +3,12 @@ import secrets
 
 # pyrefly: ignore [missing-import]
 from fastapi import Request
-from jose import JWTError
 # pyrefly: ignore [missing-import]
 from slowapi import Limiter
-# pyrefly: ignore [missing-import]
-from slowapi.util import get_remote_address
 
+from app.core.client_ip import client_ip
 from app.core.config import settings
-from app.core.security import decode_access_token
+from app.core.security import InvalidTokenError, decode_access_token
 
 
 def rate_limit_key(request: Request) -> str:
@@ -40,9 +38,9 @@ def rate_limit_key(request: Request) -> str:
         try:
             payload = decode_access_token(auth[7:])
             return f"user:{payload['sub']}"
-        except JWTError:
+        except InvalidTokenError:
             pass
-    return get_remote_address(request)
+    return f"ip:{client_ip(request)}"
 
 
 # No storage_uri: slowapi defaults to in-memory counters. That's correct here

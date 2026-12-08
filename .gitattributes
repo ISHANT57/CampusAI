@@ -1,0 +1,6 @@
+# Shell scripts and Dockerfiles run inside Linux containers. On a Windows
+# checkout (core.autocrlf=true) they would get CRLF line endings, and the
+# carriage return after "set -e" stops the container at boot with
+# "set: Illegal option -". Force LF for them on every platform.
+*.sh        text eol=lf
+Dockerfile  text eol=lf
