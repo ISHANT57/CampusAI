@@ -93,6 +93,17 @@ class Settings(BaseSettings):
     max_wall_clock_seconds: int = Field(default=300, ge=10)
     max_calls_per_tool: int = Field(default=4, ge=1)
 
+    # -- Admission control (M-16, core/run_slots.py) -------------------------
+    # Runs executing at once in this process. Each holds a thread and a DB
+    # connection (pool 5 + 15 overflow) for up to max_wall_clock_seconds;
+    # 8 leaves the pool room for every other request.
+    max_concurrent_runs: int = Field(default=8, ge=1, le=15)
+    # Open SSE streams. Each polls the database once a second.
+    max_streams_per_identity: int = Field(default=4, ge=1)
+    max_streams_total: int = Field(default=100, ge=1)
+    # The reaper also runs on this interval, not only at startup.
+    reaper_interval_seconds: int = Field(default=300, ge=30)
+
     # -- App secret ----------------------------------------------------------
     # Signs anonymous trial-identity tokens and salts stored IP hashes.
     #

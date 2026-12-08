@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session
 from app.agent import prompts
 from app.agent.selector import Outcome, next_action
 from app.core.budget import BudgetState, RunBudget
+from app.core.run_slots import run_slots
 from app.llm.base import LLMProvider, Message
 from app.llm.manager import Mode, ResolvedProvider, RunContext, resolve
 from app.models.run import Run, RunStatus
@@ -59,6 +60,11 @@ class RunResult:
     def ok(self) -> bool:
         return self.status is RunStatus.COMPLETED
 
+
+INTERRUPTED_MESSAGE = (
+    "This run was interrupted because the service restarted (usually a deploy). "
+    "Its trace up to that point is preserved; start it again to continue."
+)
 
 def run_agent(
     db: Session,
@@ -170,6 +176,16 @@ def execute_run(
         # would leave the trace inconsistent with what was actually spent.
         # So cancelling takes effect within one step, not instantly.
         db.refresh(run)
+        if run_slots.shutting_down.is_set():
+            # A deploy or restart is stopping this process (M-16). Finish
+            # cleanly at a step boundary instead of being killed mid-step and
+            # left `running` until the reaper's threshold.
+            emit("interrupted", {"run_id": run.id})
+            return _finish(
+                repo, run, budget, RunStatus.FAILED,
+                error=INTERRUPTED_MESSAGE,
+                answer=_best_effort(messages),
+            )
         if run.status == RunStatus.CANCELLED.value:
             emit("cancelled", {"run_id": run.id})
             return _finish(
