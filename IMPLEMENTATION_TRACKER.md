@@ -119,3 +119,16 @@ None open. Decisions 1–3 were answered on 2026-12-08 (see the M-06 notes).
 ## Next task
 
 **M-03 (CampusAgent):** wire a real `quota_check` into `POST /runs` for trial mode. This means a `hosted_usage` table (or counting `runs` rows per identity and IP per day), enforcing `trial_tools`, and the trial token cap. Test it at the HTTP layer **without** monkeypatching `resolve`.
+
+## Merges (2026-12-08, owner-approved)
+- CampusAgent #18 (M-01) and CampusBrain #11 (M-02) were merged.
+- CampusBrain #12 (M-06) was rebased onto the new main, which meant resolving a `ci.yml` conflict. I re-verified it before merging: CI simulation 109 passed; full suite 168 passed, 8 failed, all 8 pre-existing. GitHub CI was green, then it was merged.
+- Merging to `main` may trigger an auto-deploy of the **current** production on Render and Vercel. M-06's migration backfills every existing org to `public`, so live behaviour is unchanged.
+
+## Fresh deployment (owner decisions, 2026-12-08)
+- **Stack:** a NEW, separate `campusai-*` stack running alongside the current production, which stays untouched as the rollback.
+- **Providers:** the same free stack: Render (2 backends), Vercel (frontends), Neon Postgres, Qdrant Cloud, Supabase Storage.
+- **Data:** copy the current production data. This needs the owner's production credentials. The approach is a `pg_dump`/restore into the new Neon database plus a re-index into the new Qdrant. I will write a runbook; the owner runs the credentialed steps.
+- **Timing:** finish the P0 fixes (M-03, M-04, M-05) first, then deploy.
+- **Constraint:** there are no deploy CLIs on this machine, and I have no access to the dashboards. I write the blueprints, env checklists and runbooks; the owner creates the resources.
+- **Milestone:** M-DEP: `render.yaml` blueprints for both backends, a Vercel configuration, a data-migration runbook, and post-deploy smoke tests.
