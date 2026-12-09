@@ -40,6 +40,10 @@ COOKIE_NAME = "cb_identity"
 # Long-lived: the point is to recognise a returning browser tomorrow, when its
 # trial allowance has reset.
 MAX_AGE_SECONDS = 90 * 24 * 3600
+# GET /identity re-issues a valid token older than this with the SAME subject
+# (P1-8), so a browser that keeps coming back never reaches MAX_AGE and never
+# loses its runs. Only a browser idle for 90 days starts over.
+REFRESH_AFTER_SECONDS = 7 * 24 * 3600
 
 
 class InvalidIdentity(ValueError):
@@ -76,6 +80,17 @@ def issue() -> Identity:
     issued_at = int(time.time())
     payload = f"{subject}.{issued_at}"
     return Identity(token=f"{payload}.{_sign(payload)}", subject=subject, issued_at=issued_at)
+
+
+def refresh(identity: Identity) -> Identity:
+    """Same subject (so the same quota key and the same runs), new issue date."""
+    issued_at = int(time.time())
+    payload = f"{identity.subject}.{issued_at}"
+    return Identity(token=f"{payload}.{_sign(payload)}", subject=identity.subject, issued_at=issued_at)
+
+
+def needs_refresh(identity: Identity) -> bool:
+    return time.time() - identity.issued_at > REFRESH_AFTER_SECONDS
 
 
 def verify(token: str | None) -> Identity:

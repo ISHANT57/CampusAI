@@ -9,7 +9,7 @@ from fastapi.security import HTTPAuthorizationCredentials
 # pyrefly: ignore [missing-import]
 from sqlalchemy.orm import Session
 
-from app.core.database import get_db
+from app.core.database import SessionLocal, get_db
 from app.core.dependencies import CHAT_PUBLIC, bearer_scheme, optional_user
 from app.core.rate_limit import limiter
 from app.models.organization import Organization
@@ -127,6 +127,25 @@ def _answer(db: Session, org_id: int, payload: ChatRequest) -> ChatResponse:
     )
 
 
+def _owned_stream(org_id: int, payload: ChatRequest):
+    """The streaming body, with a DB session of its own (P1-17).
+
+    FastAPI 0.115 runs get_db's teardown (db.close()) BEFORE it iterates a
+    StreamingResponse body. The stream used to borrow the request's session,
+    so every streamed answer ran retrieval and citation lookups on a session
+    that had already been closed: SQLAlchemy quietly checked out a fresh
+    connection for it that nothing returned until garbage collection
+    (measured: 2 connections still out after 3 streams). Opening the session
+    here and closing it in `finally` ties it to the body's real lifetime --
+    including a client that disconnects mid-answer (GeneratorExit).
+    """
+    db = SessionLocal()
+    try:
+        yield from _stream_events(db, org_id, payload)
+    finally:
+        db.close()
+
+
 def _stream_events(db: Session, org_id: int, payload: ChatRequest):
     """SSE body for /chat/stream[/{org_slug}]. Same request contract as the
     blocking endpoint, different transport: one "data: {json}\\n\\n" line per
@@ -187,7 +206,7 @@ def chat_stream(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
 ):
     org_id = _chat_org_id(db, DEFAULT_ORG_SLUG, credentials)  # resolved eagerly, so an unknown org still 404s immediately
-    return StreamingResponse(_stream_events(db, org_id, payload), media_type="text/event-stream")
+    return StreamingResponse(_owned_stream(org_id, payload), media_type="text/event-stream")
 
 
 @router.post("/stream/{org_slug}")
@@ -200,7 +219,7 @@ def chat_stream_for_org(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
 ):
     org_id = _chat_org_id(db, org_slug, credentials)
-    return StreamingResponse(_stream_events(db, org_id, payload), media_type="text/event-stream")
+    return StreamingResponse(_owned_stream(org_id, payload), media_type="text/event-stream")
 
 
 @router.post("/{org_slug}", response_model=ChatResponse)

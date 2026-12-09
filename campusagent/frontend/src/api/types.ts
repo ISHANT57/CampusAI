@@ -159,7 +159,10 @@ export type RefusalReason =
   | "no_provider"
   // 503 from admission control (M-16): retry after the Retry-After header.
   | "busy"
-  | "shutting_down";
+  | "shutting_down"
+  // 401: the stored identity token expired or was signed with a rotated
+  // secret. The api client refreshes it and retries once (P1-8).
+  | "identity_invalid";
 
 export class ApiError extends Error {
   constructor(

@@ -89,7 +89,15 @@ For each frontend, create a project: New Project → import `ISHANT57/CampusAI`,
 | `campusai-brain` | `campusbrain/frontend` | `VITE_API_BASE_URL=https://campusai-brain-api.onrender.com` |
 | `campusai-agent` | `campusagent/frontend` | `VITE_API_BASE_URL=https://campusai-agent-api.onrender.com` |
 
-`VITE_*` values are baked in at build time, so change them by redeploying. Each frontend already has a `vercel.json` with the SPA rewrite.
+`VITE_*` values are baked in at build time, so change them by redeploying. Each frontend already has a `vercel.json` with the SPA rewrite and the security headers.
+
+**Content-Security-Policy (P1-10).** Both `vercel.json` files send a CSP that allows:
+- **Scripts:** from the site itself only.
+- **Images:** from the site itself, plus `data:` and `blob:`. This is what stops a prompt-injected answer from leaking data through an image URL.
+- **Fonts:** from Google Fonts.
+- **API calls:** to `https://*.onrender.com`.
+
+If an API moves to a custom domain, add that origin to `connect-src` in both files, or the browser will block every API call. After deploying, open the site, open the devtools console, and confirm there are no "Content Security Policy" errors.
 
 ## 5. Connect CORS, then verify
 
