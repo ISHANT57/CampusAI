@@ -14,17 +14,16 @@ rejects that.
 
 MAX_UPLOAD_SIZE_BYTES = 100 * 1024 * 1024  # 100 MB
 
+# Legacy binary Office formats (.doc/.ppt/.xls) were removed with LibreOffice
+# from the image; save as .docx/.pptx/.xlsx instead.
 SUPPORTED_TYPES: dict[str, set[str]] = {
     ".pdf": {"application/pdf"},
     ".txt": {"text/plain"},
     ".md": {"text/markdown", "text/plain"},
     ".csv": {"text/csv", "text/plain"},
     ".xlsx": {"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},
-    ".xls": {"application/vnd.ms-excel"},
     ".docx": {"application/vnd.openxmlformats-officedocument.wordprocessingml.document"},
-    ".doc": {"application/msword"},
     ".pptx": {"application/vnd.openxmlformats-officedocument.presentationml.presentation"},
-    ".ppt": {"application/vnd.ms-powerpoint"},
     ".json": {"application/json", "text/plain"},
     ".html": {"text/html"},
     ".xml": {"application/xml", "text/xml"},

@@ -139,6 +139,14 @@ class Settings(BaseSettings):
     # TRUSTED_PROXY_HOPS check in DEPLOYMENT.md.
     log_level: str = Field(default="INFO", pattern=r"(?i)^(DEBUG|INFO|WARNING|ERROR)$")
 
+    # OCR for scanned PDF pages (PaddleOCR). Off by default: the production
+    # image is built without it (Dockerfile WITH_OCR=false) because PaddlePaddle
+    # alone takes most of a 512 MB free-tier instance. Turn on only in an image
+    # built with WITH_OCR=true (docker compose dev does both). With it off, a
+    # PDF's text pages still index and a PDF with no text layer at all fails
+    # with a message saying so.
+    ocr_enabled: bool = False
+
     @field_validator("jwt_secret_key")
     @classmethod
     def _jwt_secret_is_strong(cls, value: str) -> str:

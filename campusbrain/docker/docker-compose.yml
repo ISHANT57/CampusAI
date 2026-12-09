@@ -14,9 +14,15 @@ services:
       retries: 5
 
   backend:
-    build: ../backend
+    # Dev keeps OCR for scanned PDFs; the production image is built without it.
+    build:
+      context: ../backend
+      args:
+        WITH_OCR: "true"
     env_file:
       - ../.env
+    environment:
+      OCR_ENABLED: "true"
     # Dev server with reload. The image's own CMD is the production start
     # script (P1-14); this is the one place --reload belongs.
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]

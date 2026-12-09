@@ -73,7 +73,7 @@ export default function Upload() {
         <p className="eyebrow">Knowledge base</p>
         <h1 className="mt-1.5 text-[22px] font-medium tracking-[-0.01em] text-ink">Upload documents</h1>
         <p className="mt-1.5 max-w-[540px] text-[13.5px] leading-[1.55] text-muted">
-          PDF, Word (.doc/.docx), PowerPoint (.ppt/.pptx), Excel (.xls/.xlsx), CSV, Markdown, TXT,
+          PDF (with selectable text), Word (.docx), PowerPoint (.pptx), Excel (.xlsx), CSV, Markdown, TXT,
           JSON, HTML or XML. Max 100 MB per file.
         </p>
       </div>
@@ -110,7 +110,7 @@ export default function Upload() {
           multiple
           hidden
           tabIndex={-1}
-          accept=".pdf,.txt,.md,.csv,.xlsx,.xls,.docx,.doc,.pptx,.ppt,.json,.html,.xml"
+          accept=".pdf,.txt,.md,.csv,.xlsx,.docx,.pptx,.json,.html,.xml"
           onChange={(e) => e.target.files && handleFiles(e.target.files)}
         />
       </div>
