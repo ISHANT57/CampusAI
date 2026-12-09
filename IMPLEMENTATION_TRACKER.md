@@ -39,7 +39,8 @@
 | M-10 | P1 | Brain | ✅ merged (CampusAI#42) | `feat/m10-document-lifecycle` | **223 passed** (+7 integration: Postgres, Qdrant, moto) | P1-4: `DELETE /documents/{id}` (DB commit first, then vectors/blob best effort; usage history kept), `POST /documents/{id}/reindex`; 409 when busy or the original is gone; ingest CLI uses the same path |
 | M-12/13 | — | Brain | see PR (this branch) | `feat/m12-m13-retrieval-eval` | **231 passed**, 1 skipped locally (dataset check runs in CI's checkout) · dataset validated: 136/136 spans verbatim | 136-question dataset (dev 96 / held-out 40), span-based labels; harness with P@K, R@K, Hit@K, MRR, nDCG, cross-tenant probe. **Sparse baseline (real run):** dev MRR 0.464, R@5 0.614; held-out MRR 0.515, R@5 0.609; 0 leaks. Dense/hybrid/rerank **not run**: no provider keys on this machine |
 | perf | — | Brain | ✅ merged (CampusAI#44) | `perf/brain-slim-image` | **242 passed** · measured under `--memory 512m`, one markdown upload: image 3.46 GB → 1.00 GB, peak 509 → 373 MiB | OCR optional (`WITH_OCR` build arg, `OCR_ENABLED`), loaded lazily; LibreOffice and .doc/.ppt/.xls removed |
-| P1-10/8/17 | P1 | both | see PR (this branch) | `fix/p1-10-p1-8-p1-17` | Brain **245 passed** · Agent **432 passed**, ruff/mypy ✅ · Agent web vitest **32**, tsc/eslint ✅ · CSP checked in headless Chromium for both apps · red: 5/9 (P1-8), 3/3 (P1-17), Brain `<img>` rendered before | P1-10: model-output images render as links; CSP + security headers in both `vercel.json`. P1-8: invalid explicit token → 401 `identity_invalid`; `GET /identity` refreshes (same subject after 7 days); client retries once. P1-17: stream owns its DB session (2–3 connections leaked per 3 streams before); `pool_pre_ping` |
+| P1-10/8/17 | P1 | both | ✅ merged (CampusAI#45) | `fix/p1-10-p1-8-p1-17` | Brain **245 passed** · Agent **432 passed**, ruff/mypy ✅ · Agent web vitest **32**, tsc/eslint ✅ · CSP checked in headless Chromium for both apps · red: 5/9 (P1-8), 3/3 (P1-17), Brain `<img>` rendered before | P1-10: model-output images render as links; CSP + security headers in both `vercel.json`. P1-8: invalid explicit token → 401 `identity_invalid`; `GET /identity` refreshes (same subject after 7 days); client retries once. P1-17: stream owns its DB session (2–3 connections leaked per 3 streams before); `pool_pre_ping` |
+| M-18 | — | Agent | see PR (this branch) | `feat/m18-durable-run-queue` | **442 passed** (+10), ruff/mypy ✅ · web vitest 33 ✅ · migration down/up ✅ · end-to-end test: run interrupted by a deploy mid-tool is requeued and finished by a second dispatcher from its trace (attempts=2) | Postgres queue (`created` rows, `FOR UPDATE SKIP LOCKED`, `lease_owner`, `attempts`); fast path unchanged, dispatcher thread drains overflow/requeued runs; resume rebuilds transcript + budget from steps; shutdown/reaper requeue trial runs (max 3 attempts), fail BYOK (key never stored); queued runs expire after 1 h; 503 only past `MAX_QUEUED_RUNS` (20). **Not tested:** a real SIGTERM against a live provider (needs keys) |
 
 ## Milestone notes
 
@@ -152,7 +153,7 @@ Count-then-insert is serialised for trial runs by `pg_advisory_xact_lock`.
 
 ## Next task
 
-M-14 (retrieval experiments) is blocked on the dense baseline (keys). Stage 3 starts now: M-18 (durable Postgres run queue with `SKIP LOCKED`), then M-19 (identity refresh, cancel race), M-20 (agent eval v2).
+M-14 (retrieval experiments) is blocked on the dense baseline (keys). M-18 is done; next M-19 (identity refresh is done in P1-8; the cancel race remains), then M-20 (agent eval v2).
 
 ## Merges (2026-12-08, owner-approved)
 - CampusAgent #18 (M-01) and CampusBrain #11 (M-02) were merged.

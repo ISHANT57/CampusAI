@@ -113,6 +113,12 @@ class Run(Base):
     # stays `running` forever and nothing can tell it apart from a slow one.
     heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
+    # Durable queue (M-18). A run in status `created` is waiting to be
+    # claimed; the claiming process writes its id here, and `attempts` counts
+    # claims so a run interrupted again and again is failed after a bound.
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    lease_owner: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
@@ -124,6 +130,8 @@ class Run(Base):
         Index("ix_runs_tenant_session", "tenant_id", "session_id"),
         # The reaper's query: find running runs with stale heartbeats.
         Index("ix_runs_status_heartbeat", "status", "heartbeat_at"),
+        # The queue's claim query (M-18): oldest `created` run first.
+        Index("ix_runs_status_created", "status", "created_at"),
         # Trial quota counts (M-03): per identity, per IP, global per day.
         Index("ix_runs_identity_created", "identity", "created_at"),
         Index("ix_runs_ip_created", "client_ip_hash", "created_at"),

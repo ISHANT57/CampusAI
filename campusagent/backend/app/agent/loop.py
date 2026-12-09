@@ -24,11 +24,12 @@ from sqlalchemy.orm import Session
 from app.agent import prompts
 from app.agent.selector import Outcome, next_action
 from app.core.budget import BudgetState, RunBudget
+from app.core.run_queue import release_for_resume
 from app.core.run_slots import run_slots
 from app.llm.base import LLMProvider, Message
 from app.llm.manager import Mode, ResolvedProvider, RunContext, resolve
 from app.models.run import Run, RunStatus
-from app.models.step import StepKind
+from app.models.step import Step, StepKind
 from app.repositories.run_repository import UNSCOPED, RunRepository
 from app.tools.base import ToolResult
 from app.tools.executor import ToolExecutor
@@ -157,6 +158,13 @@ def execute_run(
     # whether a text-only reply counts as a finished answer (selector.py).
     observations = 0
 
+    # Resuming (M-18): a run that was interrupted (deploy, crash) and claimed
+    # again already has a trace. Rebuild the transcript and the budget from it
+    # and carry on, rather than starting the goal over.
+    prior = repo.steps(run.id)
+    if prior:
+        observations = _restore(prior, messages, budget, run)
+
     def emit(kind: str, payload: dict) -> None:
         if on_step:
             on_step(kind, payload)
@@ -177,14 +185,20 @@ def execute_run(
         # So cancelling takes effect within one step, not instantly.
         db.refresh(run)
         if run_slots.shutting_down.is_set():
-            # A deploy or restart is stopping this process (M-16). Finish
-            # cleanly at a step boundary instead of being killed mid-step and
-            # left `running` until the reaper's threshold.
+            # A deploy or restart is stopping this process (M-16). Stop at a
+            # step boundary. Since M-18 the run goes back on the queue and the
+            # next process resumes it from this exact point; only a run that
+            # cannot continue (BYOK: its key is not stored) is failed.
             emit("interrupted", {"run_id": run.id})
-            return _finish(
-                repo, run, budget, RunStatus.FAILED,
-                error=INTERRUPTED_MESSAGE,
-                answer=_best_effort(messages),
+            requeued = release_for_resume(run)
+            if not requeued:
+                run.final_answer = _best_effort(messages)
+            db.commit()
+            return RunResult(
+                run_id=run.id,
+                status=RunStatus.CREATED if requeued else RunStatus.FAILED,
+                error=None if requeued else run.error,
+                steps=run.step_count,
             )
         if run.status == RunStatus.CANCELLED.value:
             emit("cancelled", {"run_id": run.id})
@@ -311,6 +325,60 @@ def execute_run(
 
 
 # --- helpers ---------------------------------------------------------------
+
+def _restore(steps: list[Step], messages: list[Message], budget: RunBudget, run: Run) -> int:
+    """Rebuild a resumed run's transcript and budget from its stored steps.
+    Returns how many observations it had. Mutates `messages` and `budget`.
+
+    The transcript is the same one the loop builds as it goes: each completed
+    tool call becomes the assistant's action plus the user-side observation.
+    A tool call with no observation (the process died during it) is dropped
+    from the transcript, so the model decides again; every tool is read-only,
+    so repeating one has no side effect.
+
+    Budget: steps, tokens and per-tool calls carry over, so an interrupted run
+    cannot spend more in total than an uninterrupted one. The wall clock
+    restarts with the attempt: the time spent while the service was down was
+    not the run's doing.
+    """
+    observations = 0
+    thought: str | None = None
+    call: Step | None = None
+    decisions = 0
+    for step in steps:
+        if step.kind == StepKind.THOUGHT.value:
+            thought = (step.output or {}).get("text")
+        elif step.kind == StepKind.TOOL_CALL.value:
+            decisions += 1
+            call = step
+        elif step.kind == StepKind.ERROR.value:
+            # In a run that is still active, an error step is a retried turn
+            # (budget and fatal errors end the run).
+            decisions += 1
+        elif step.kind == StepKind.OBSERVATION.value and call is not None:
+            stored = step.output or {}
+            result = ToolResult(
+                ok=bool(stored.get("ok")), data=stored.get("data"), error=step.error,
+                unavailable=bool(stored.get("unavailable")), meta=stored.get("meta") or {},
+            )
+            name = call.tool_name or step.tool_name or "unknown"
+            messages.append(Message(
+                role="assistant", content=prompts.render_action(thought, name, call.input or {}),
+            ))
+            messages.append(Message(
+                role="user",
+                content=prompts.render_observation(
+                    name, _render_result(result), ok=result.ok, unavailable=result.unavailable
+                ),
+            ))
+            budget.record_tool_call(name)
+            observations += 1
+            thought, call = None, None
+
+    budget.steps_used = decisions
+    budget.add_tokens(run.prompt_tokens, run.completion_tokens)
+    return observations
+
 
 def _render_result(result: ToolResult) -> str:
     """What the model sees. Prefers the tool's own `rendered` block, which

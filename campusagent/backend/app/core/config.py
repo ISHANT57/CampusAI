@@ -108,6 +108,22 @@ class Settings(BaseSettings):
     max_streams_total: int = Field(default=100, ge=1)
     # The reaper also runs on this interval, not only at startup.
     reaper_interval_seconds: int = Field(default=300, ge=30)
+    # Durable run queue (M-18). Runs beyond max_concurrent_runs wait in
+    # Postgres instead of being refused; past this many waiting, new runs get
+    # 503 busy. A run interrupted (deploy, crash) is resumed from its trace up
+    # to run_max_attempts claims, then failed.
+    max_queued_runs: int = Field(default=20, ge=0)
+    run_max_attempts: int = Field(default=3, ge=1, le=10)
+    # A queued run older than this is not started: whoever asked has long
+    # gone, and running it would spend the hosted key on a goal nobody is
+    # watching. The reaper fails it with a message saying so.
+    queue_max_age_seconds: int = Field(default=3600, ge=60)
+    # Off only in the test suite (tests/conftest.py), where a dispatcher
+    # started by an app lifespan would pick up leftover rows in the shared
+    # test database. Tests drive Dispatcher directly instead.
+    run_dispatcher_enabled: bool = True
+    # How often the dispatcher looks for queued runs when nothing woke it.
+    dispatcher_poll_seconds: float = Field(default=2.0, gt=0)
 
     # -- App secret ----------------------------------------------------------
     # Signs anonymous trial-identity tokens and salts stored IP hashes.

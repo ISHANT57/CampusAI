@@ -50,6 +50,12 @@ async def lifespan(app: FastAPI):
     finally:
         db.close()
 
+    # The durable queue's dispatcher (M-18): runs queued while every slot was
+    # busy, and runs a previous process put back on the queue, start here.
+    from app.agent.worker import dispatcher
+    if settings.run_dispatcher_enabled:
+        dispatcher.start()
+
     reaper = asyncio.create_task(_periodic_reaper())
     try:
         yield
@@ -64,15 +70,18 @@ async def _periodic_reaper() -> None:
     background task never started."""
     from starlette.concurrency import run_in_threadpool
 
+    from app.agent.worker import dispatcher
     from app.core.database import SessionLocal
     from app.core.reaper import reap_stale_runs, unstarted_run_ids
+    from app.core.run_queue import local_keys
     from app.core.run_slots import run_slots
 
     def sweep() -> tuple[int, set[int]]:
         db = SessionLocal()
         try:
-            live = run_slots.active_ids()
-            return reap_stale_runs(db, exclude=live), unstarted_run_ids(db, live)
+            # Runs this process is executing, and BYOK runs it holds a key for.
+            live = run_slots.active_ids() | local_keys.ids()
+            return reap_stale_runs(db, exclude=live), unstarted_run_ids(db, run_slots.active_ids())
         finally:
             db.close()
 
@@ -83,6 +92,8 @@ async def _periodic_reaper() -> None:
             for run_id in unstarted:
                 run_slots.release(run_id)
             if reaped or unstarted:
+                dispatcher.wake()  # requeued runs and freed slots: dispatch now
+            if reaped or unstarted:
                 logger.warning("periodic reaper: reaped %s run(s), freed %s unstarted slot(s)",
                                reaped, len(unstarted))
         except Exception as e:  # noqa: BLE001 - housekeeping must not crash the app
@@ -90,34 +101,26 @@ async def _periodic_reaper() -> None:
 
 
 async def _interrupt_active_runs() -> None:
-    """Graceful shutdown (M-16). uvicorn runs this after its own graceful
-    period (--timeout-graceful-shutdown in the Dockerfile). Loops still running
-    stop at their next step because shutting_down is set; any still active are
-    marked interrupted now, so nobody watches a dead run spin."""
+    """Graceful shutdown (M-16, M-18). uvicorn runs this after its own graceful
+    period (--timeout-graceful-shutdown in the Dockerfile). No new runs are
+    admitted or claimed; loops still running stop at their next step boundary
+    and go back on the queue. Any of this process's runs still active here
+    (stuck in a long provider call) are released now: trial runs are requeued
+    for the next process to resume, BYOK runs are failed (their key is not
+    stored)."""
     from starlette.concurrency import run_in_threadpool
 
-    from app.agent.loop import INTERRUPTED_MESSAGE
-    from app.core.database import SessionLocal
-    from app.core.reaper import fail_interrupted_runs
+    from app.agent.worker import dispatcher, release_this_process_runs
     from app.core.run_slots import run_slots
 
     run_slots.shutting_down.set()
-    ids = run_slots.active_ids()
-    if not ids:
-        return
-
-    def mark() -> int:
-        db = SessionLocal()
-        try:
-            return fail_interrupted_runs(db, ids, INTERRUPTED_MESSAGE)
-        finally:
-            db.close()
-
+    await run_in_threadpool(dispatcher.stop)
     try:
-        marked = await run_in_threadpool(mark)
-        logger.warning("shutdown: marked %s in-flight run(s) as interrupted", marked)
+        requeued, failed = await run_in_threadpool(release_this_process_runs)
+        if requeued or failed:
+            logger.warning("shutdown: requeued %s run(s), failed %s that cannot resume", requeued, failed)
     except Exception as e:  # noqa: BLE001
-        logger.error("shutdown: could not mark in-flight runs: %s", e)
+        logger.error("shutdown: could not release in-flight runs: %s", e)
 
 
 app = FastAPI(
