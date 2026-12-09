@@ -115,5 +115,7 @@ Requires a domain whose DNS A record points at the server. Then:
 - **Backups** — no Postgres dump schedule yet (roadmap M64).
 - **CI/CD** — images are built on the server here; M62–M63 move that to
   GitHub Actions.
-- **.doc/.ppt/.xls uploads** — need LibreOffice in `backend/Dockerfile` (added,
-  not build-verified — see the comment there and `backend/MIGRATION.md`).
+- **.doc/.ppt/.xls uploads** — removed along with LibreOffice; save as .docx/.pptx/.xlsx.
+- **OCR for scanned PDFs** — only in images built with `--build-arg WITH_OCR=true`
+  and run with `OCR_ENABLED=true` (this dev compose file does both; the
+  production image and Render do neither).

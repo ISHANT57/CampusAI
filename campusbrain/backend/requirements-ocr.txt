@@ -1,0 +1,6 @@
+# Optional OCR for scanned PDFs. Installed only by `docker build --build-arg
+# WITH_OCR=true` (docker compose dev does this), and used only when
+# OCR_ENABLED=true. Kept out of requirements.txt because PaddlePaddle is most
+# of the image and most of a 512 MB instance's memory.
+paddlepaddle==2.6.2
+paddleocr==2.8.1

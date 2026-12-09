@@ -2,23 +2,22 @@ FROM python:3.12-slim
 
 WORKDIR /app
 
-# libmagic1: python-magic's content-sniffing library.
-# libgl1/libglib2.0-0: opencv (PaddleOCR's dependency) needs these on slim Debian.
-# libgomp1: paddlepaddle's compiled core is linked against OpenMP and won't import without it.
-# fonts-dejavu-core: lets test fixtures render real, OCR-legible text.
-# libreoffice: unstructured's doc/ppt/xls[legacy binary Office] extras shell
-# out to `soffice` to convert those formats before parsing them — added for
-# .doc/.ppt/.xls support (upload_policy.py). NOT build-verified (no local
-# Docker daemon while writing this) and it's a large package — expect a real
-# image-size and cold-start increase on Render's free tier. If that cost
-# isn't worth 3 file formats, drop this line and remove .doc/.ppt/.xls from
-# upload_policy.py's SUPPORTED_TYPES instead.
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    libmagic1 libgl1 libglib2.0-0 libgomp1 fonts-dejavu-core libreoffice \
-    && rm -rf /var/lib/apt/lists/*
+# Build with OCR (PaddleOCR for scanned PDFs) only when asked:
+#   docker build --build-arg WITH_OCR=true .
+# Off by default: PaddlePaddle + OpenCV are most of the image and, once
+# imported, most of a 512 MB free-tier instance. Pair with OCR_ENABLED=true.
+ARG WITH_OCR=false
 
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# libmagic1: python-magic's content-sniffing library.
+# fonts-dejavu-core: lets test fixtures render real, OCR-legible text.
+# OCR only -- libgl1/libglib2.0-0: OpenCV on slim Debian; libgomp1: PaddlePaddle's
+# compiled core links against OpenMP.
+# LibreOffice is gone: it existed only to convert legacy .doc/.ppt/.xls, which
+# are no longer accepted (app/core/upload_policy.py).
+RUN apt-get update && apt-get install -y --no-install-recommends     libmagic1 fonts-dejavu-core     && if [ "$WITH_OCR" = "true" ]; then          apt-get install -y --no-install-recommends libgl1 libglib2.0-0 libgomp1;        fi     && rm -rf /var/lib/apt/lists/*
+
+COPY requirements.txt requirements-ocr.txt ./
+RUN pip install --no-cache-dir -r requirements.txt     && if [ "$WITH_OCR" = "true" ]; then pip install --no-cache-dir -r requirements-ocr.txt; fi
 
 # unstructured's docx/pptx text-classification heuristics need these two NLTK
 # resources. unstructured tries to fetch them from its own S3 mirror at
@@ -30,8 +29,8 @@ RUN python -m nltk.downloader -d /usr/local/share/nltk_data punkt_tab averaged_p
 
 COPY . .
 
-# Non-root (P1-14). A home directory because PaddleOCR downloads its models to
-# ~/.paddleocr on first use, and that must be writable by the app user.
+# Non-root (P1-14). A home directory because PaddleOCR (WITH_OCR=true builds)
+# downloads its models to ~/.paddleocr on first use, writable by the app user.
 RUN useradd --create-home --uid 10001 app && chown -R app:app /app
 USER app
 

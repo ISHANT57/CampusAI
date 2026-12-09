@@ -21,9 +21,10 @@ if [ -n "$ADMIN_EMAIL" ]; then
     python scripts/create_admin.py --email "$ADMIN_EMAIL" \
         || echo "!!! admin bootstrap failed (see error above) — starting anyway"
 fi
-# Single worker, deliberately: Render free tier is 512Mi RAM total, and this
-# app imports paddlepaddle/paddleocr, which are heavy enough that 4 workers
-# (4 full copies of the process) OOM-killed a real deploy. Render itself
+# Single worker, deliberately: Render free tier is 512Mi RAM total. With
+# paddlepaddle/paddleocr in the image, 4 workers OOM-killed a real deploy; the
+# default image no longer has them (WITH_OCR=false), but one ingestion still
+# peaks at ~370 MiB, so a second worker would not fit either. Render itself
 # suggests 1 ("Setting WEB_CONCURRENCY=1... based on available CPUs") for an
 # instance this size — the previous --workers 4 here overrode that. This also
 # happens to be required for core/rate_limit.py's in-memory limiter, which
