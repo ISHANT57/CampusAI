@@ -1,6 +1,12 @@
 """Shared test setup."""
 
+import os
+
 import pytest
+
+# Before any app import: an app lifespan started by a test must not run the
+# real queue dispatcher against leftover rows in the shared test database.
+os.environ.setdefault("RUN_DISPATCHER_ENABLED", "false")
 
 
 @pytest.fixture(autouse=True)

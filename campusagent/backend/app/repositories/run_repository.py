@@ -103,9 +103,12 @@ class RunRepository:
         return self.db.scalar(self._scope(select(Run).where(Run.id == run_id)))
 
     def start(self, run: Run) -> None:
+        now = datetime.now(UTC)
         run.status = RunStatus.RUNNING.value
-        run.started_at = datetime.now(UTC)
-        run.heartbeat_at = run.started_at
+        # Kept on a resumed run (M-18): elapsed time is the run's, not the
+        # latest attempt's.
+        run.started_at = run.started_at or now
+        run.heartbeat_at = now
         self.db.commit()
 
     def heartbeat(self, run: Run) -> None:

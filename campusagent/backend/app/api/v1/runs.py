@@ -43,10 +43,12 @@ from starlette.concurrency import run_in_threadpool
 
 from app.api.v1.identity_dep import current_identity
 from app.core.client_ip import client_ip
+from app.core.config import get_settings
 from app.core.database import SessionLocal, get_db
 from app.core.identity import Identity, hash_ip
 from app.core.quota import make_quota_check, trial_creation_lock
 from app.core.rate_limit import RUN_CREATE_IP_LIMIT, RUN_CREATE_LIMIT, RUN_READ_LIMIT, ip_key, limiter
+from app.core.run_queue import local_keys, queued_count
 from app.core.run_slots import run_slots, stream_slots
 from app.llm.manager import ByokConfig, Mode, NoProviderAvailable, RunContext, resolve
 from app.models.run import RunStatus
@@ -186,29 +188,35 @@ def create_run(
     # client_ip, not request.client.host: the latter is spoofable (core/client_ip.py).
     ip_hash = hash_ip(client_ip(request))
 
-    # Admission control (M-16): refuse with 503 + Retry-After rather than let
-    # a burst of runs take every DB connection and thread. The slot is claimed
-    # before any work and released on every path that does not hand it to the
-    # background task, which releases it when the run ends.
-    if not run_slots.try_reserve():
-        stopping = run_slots.shutting_down.is_set()
+    # Admission (M-16, M-18). Shutting down: refuse, the next process takes
+    # over. Otherwise a free execution slot means the run starts at once (the
+    # fast path); no free slot means it waits in the durable queue, which the
+    # dispatcher drains as slots free up. Only past max_queued_runs waiting is
+    # the caller refused with 503 busy.
+    if run_slots.shutting_down.is_set():
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail={
-                "message": ("The service is restarting. Try again in a minute." if stopping
-                            else "The agent is busy with other runs. Try again shortly."),
-                "reason": "shutting_down" if stopping else "busy",
-            },
-            headers={"Retry-After": "60" if stopping else "15"},
+            detail={"message": "The service is restarting. Try again in a minute.",
+                    "reason": "shutting_down"},
+            headers={"Retry-After": "60"},
         )
+    reserved = run_slots.try_reserve()
     try:
-        return _admit_run(request, payload, background, identity, db, context, ip_hash)
+        if not reserved and queued_count(db) >= get_settings().max_queued_runs:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail={"message": "The agent is busy with other runs. Try again shortly.",
+                        "reason": "busy"},
+                headers={"Retry-After": "15"},
+            )
+        return _admit_run(request, payload, background, identity, db, context, ip_hash, reserved)
     except BaseException:
-        run_slots.release()
+        if reserved:
+            run_slots.release()
         raise
 
 
-def _admit_run(request, payload, background, identity, db, context, ip_hash) -> CreateRunResponse:
+def _admit_run(request, payload, background, identity, db, context, ip_hash, reserved) -> CreateRunResponse:
     quota_check = None
     if context.mode is Mode.TRIAL:
         # Held until the commit that inserts the run, so concurrent trial
@@ -241,11 +249,19 @@ def _admit_run(request, payload, background, identity, db, context, ip_hash) -> 
     )
     run_id = run.id
 
-    # Runs after the response is sent, in this process — no queue, no worker.
-    # Render's free tier has no worker dyno, and the run's state is durable
-    # regardless, so a restart loses the process but not the trace.
-    run_slots.attach(run_id)
-    background.add_task(_execute_in_background, run_id, resolved)
+    # A BYOK key is held in memory only, for this process to run it with
+    # (core/run_queue.py). It is never written anywhere.
+    if resolved.mode is Mode.BYOK:
+        local_keys.put(run_id, resolved)
+
+    if reserved:
+        # Fast path: claim and run it after the response is sent.
+        run_slots.attach(run_id)
+        background.add_task(_execute_in_background, run_id, resolved)
+    else:
+        # Queued: the dispatcher starts it when a slot frees.
+        from app.agent.worker import dispatcher
+        dispatcher.wake()
 
     return CreateRunResponse(
         run_id=run_id,
@@ -257,31 +273,12 @@ def _admit_run(request, payload, background, identity, db, context, ip_hash) -> 
 
 
 def _execute_in_background(run_id: int, resolved) -> None:
-    """Own a fresh session: the request's session is closed by the time this
-    runs, and sharing one across threads is a SQLAlchemy footgun."""
-    from app.agent.loop import execute_run
-    from app.tools import registry
+    """The fast path (agent/worker.py): claim exactly this run and execute
+    it, releasing its slot at the end. A module-level name so tests can stub
+    execution out."""
+    from app.agent.worker import claim_and_execute
 
-    db = SessionLocal()
-    try:
-        run = RunRepository(db, identity=UNSCOPED).get(run_id)
-        if run is None:
-            return
-        tools = registry if resolved.allowed_tools is None else registry.subset(resolved.allowed_tools)
-        execute_run(db, run, resolved.provider, tools, resolved.budget, label=resolved.label)
-    except Exception as e:  # noqa: BLE001
-        # execute_run does not raise for agent-level problems, so reaching here
-        # means something structural. The run must not be left `running`
-        # forever — a status nobody can distinguish from "still thinking".
-        db.rollback()
-        run = RunRepository(db, identity=UNSCOPED).get(run_id)
-        if run and run.status not in {s.value for s in RunStatus.terminal()}:
-            RunRepository(db, identity=UNSCOPED).finish(
-                run, RunStatus.FAILED, error=f"Run crashed: {type(e).__name__}: {e}"
-            )
-    finally:
-        db.close()
-        run_slots.release(run_id)
+    claim_and_execute(run_id, resolved)
 
 
 def _owned_or_404(run):
@@ -396,6 +393,7 @@ def cancel_run(
         return get_run(request=request, run_id=run_id, identity=identity, db=db)
 
     repo.finish(run, RunStatus.CANCELLED, error="Cancelled by the user.")
+    local_keys.pop(run_id)  # a queued BYOK run's key is no longer needed
     return get_run(request=request, run_id=run_id, identity=identity, db=db)
 
 

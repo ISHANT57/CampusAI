@@ -40,33 +40,74 @@ STALE_AFTER_SECONDS = 15 * 60
 def reap_stale_runs(
     db: Session, stale_after: int = STALE_AFTER_SECONDS, exclude: set[int] | None = None,
 ) -> int:
-    """Finish any run whose heartbeat has gone stale. Returns how many."""
-    cutoff = datetime.now(UTC) - timedelta(seconds=stale_after)
-    active = {RunStatus.CREATED.value, RunStatus.PLANNING.value, RunStatus.RUNNING.value}
+    """Deal with runs whose owning process is gone. Returns how many.
 
-    stale = db.scalars(
+    - Running with a stale heartbeat: back on the queue to be resumed from its
+      trace, or failed if it cannot continue (M-18, core/run_queue.py).
+    - Queued (`created`) trial runs are NOT abandoned: the dispatcher will run
+      them -- unless older than queue_max_age_seconds, when they are failed
+      as expired. A queued BYOK run that no live process holds the key for
+      (old, never started) is failed: nothing can ever run it.
+    """
+    from app.core.config import get_settings
+    from app.core.run_queue import QUEUE_EXPIRED, TRIAL, release_for_resume
+
+    cutoff = datetime.now(UTC) - timedelta(seconds=stale_after)
+    running = {RunStatus.PLANNING.value, RunStatus.RUNNING.value}
+    excluded = Run.id.not_in(exclude or set())
+
+    stale_running = db.scalars(
         select(Run).where(
-            Run.status.in_(active),
-            # A run created but never started has no heartbeat. It is still
-            # abandoned — created_at serves as the clock.
-            ((Run.heartbeat_at.is_(None)) & (Run.created_at < cutoff))
-            | (Run.heartbeat_at < cutoff),
-            Run.id.not_in(exclude or set()),
+            Run.status.in_(running),
+            ((Run.heartbeat_at.is_(None)) & (Run.created_at < cutoff)) | (Run.heartbeat_at < cutoff),
+            excluded,
+        )
+    ).all()
+    orphaned_queued = db.scalars(
+        select(Run).where(
+            Run.status == RunStatus.CREATED.value,
+            (Run.mode != TRIAL) | Run.mode.is_(None),
+            Run.created_at < cutoff,
+            excluded,
         )
     ).all()
 
-    for run in stale:
+    expired_cutoff = datetime.now(UTC) - timedelta(seconds=get_settings().queue_max_age_seconds)
+    expired_queued = db.scalars(
+        select(Run).where(
+            Run.status == RunStatus.CREATED.value,
+            Run.mode == TRIAL,
+            Run.created_at < expired_cutoff,
+            excluded,
+        )
+    ).all()
+
+    for run in stale_running:
+        requeued = release_for_resume(run, byok_message=ABANDONED_MESSAGE)
+        logger.warning("reaped run %s (last heartbeat %s): %s", run.id, run.heartbeat_at,
+                       "requeued" if requeued else "failed")
+    for run in orphaned_queued:
         run.status = RunStatus.FAILED.value
         run.finished_at = datetime.now(UTC)
-        run.error = (
-            "This run was abandoned — the process running it stopped, most likely "
-            "a restart or a deploy. Its trace up to that point is preserved."
-        )
-        logger.warning("reaped abandoned run %s (last heartbeat %s)", run.id, run.heartbeat_at)
+        run.error = ABANDONED_MESSAGE
+        logger.warning("reaped queued run %s that no process can run", run.id)
 
-    if stale:
+    for run in expired_queued:
+        run.status = RunStatus.FAILED.value
+        run.finished_at = datetime.now(UTC)
+        run.error = QUEUE_EXPIRED
+        logger.warning("expired queued run %s", run.id)
+
+    reaped = len(stale_running) + len(orphaned_queued) + len(expired_queued)
+    if reaped:
         db.commit()
-    return len(stale)
+    return reaped
+
+
+ABANDONED_MESSAGE = (
+    "This run was abandoned — the process running it stopped, most likely "
+    "a restart or a deploy. Its trace up to that point is preserved."
+)
 
 
 def fail_interrupted_runs(db: Session, run_ids: set[int], message: str) -> int:

@@ -19,6 +19,12 @@ describe("StatusBadge", () => {
     expect(completed.querySelector(".animate-breathe")).toBeNull();
   });
 
+  it("shows a queued run as queued, and live", () => {
+    const { container } = render(<StatusBadge status="created" />);
+    expect(screen.getByText("queued")).toBeInTheDocument();
+    expect(container.querySelector(".animate-breathe")).not.toBeNull();
+  });
+
   it("falls back to the muted style for an unrecognised status", () => {
     // @ts-expect-error — deliberately an invalid status, to check the fallback.
     render(<StatusBadge status="not_a_real_status" />);

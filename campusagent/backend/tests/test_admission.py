@@ -49,10 +49,14 @@ def _post(c: TestClient):
 
 # --- run admission -------------------------------------------------------------
 
-def test_runs_beyond_capacity_get_503_with_retry_after(fake_resolution, monkeypatch):
+def test_runs_beyond_capacity_and_queue_get_503_with_retry_after(fake_resolution, monkeypatch):
     # Background execution never happens, so admitted runs keep their slots,
-    # exactly like runs that are still executing.
+    # exactly like runs that are still executing. With no room in the queue
+    # either (M-18), the next run is refused.
+    from app.core.config import get_settings
+
     monkeypatch.setattr("app.api.v1.runs._execute_in_background", lambda *a, **k: None)
+    monkeypatch.setattr(get_settings(), "max_queued_runs", 0)
     run_slots.reset(capacity=2)
     c = TestClient(app)
     assert [_post(c).status_code for _ in range(2)] == [202, 202]
@@ -194,24 +198,40 @@ def test_unstarted_runs_are_detected_so_their_slots_can_be_freed():
     assert found == {old.id}
 
 
-def test_shutdown_marks_in_flight_runs_interrupted_and_stops_admission():
-    from app.agent.loop import INTERRUPTED_MESSAGE
+def _in_flight(goal: str, mode: str) -> int:
+    db = SessionLocal()
+    repo = RunRepository(db, identity=UNSCOPED)
+    run = repo.create(goal, identity="test", mode=mode)
+    repo.start(run)
+    run.attempts = 1
+    db.commit()
+    run_id = run.id
+    db.close()
+    return run_id
+
+
+def test_shutdown_requeues_trial_runs_fails_byok_and_stops_admission():
+    """M-18: a deploy no longer kills in-flight runs. A trial run goes back on
+    the queue for the next process to resume; a BYOK run cannot (its key is
+    not stored) and is failed with a message saying so."""
+    from app.core.run_queue import BYOK_INTERRUPTED
     from app.main import _interrupt_active_runs
 
-    run_id = _stale_run("in flight")
-    run_slots.try_reserve()
-    run_slots.attach(run_id)
+    trial, byok = _in_flight("in flight", "trial"), _in_flight("in flight", "byok")
+    for run_id in (trial, byok):
+        run_slots.try_reserve()
+        run_slots.attach(run_id)
     asyncio.run(_interrupt_active_runs())
 
-    status, error = _status(run_id)
-    assert status == RunStatus.FAILED.value
-    assert error == INTERRUPTED_MESSAGE
+    assert _status(trial) == (RunStatus.CREATED.value, None)
+    assert _status(byok) == (RunStatus.FAILED.value, BYOK_INTERRUPTED)
     assert run_slots.shutting_down.is_set()
     assert not run_slots.try_reserve()
 
 
-def test_the_loop_stops_at_a_step_boundary_when_shutting_down():
-    from app.agent.loop import INTERRUPTED_MESSAGE, execute_run
+@pytest.mark.parametrize("mode,expected", [("trial", RunStatus.CREATED), ("byok", RunStatus.FAILED)])
+def test_the_loop_stops_at_a_step_boundary_when_shutting_down(mode, expected):
+    from app.agent.loop import execute_run
     from app.core.budget import RunBudget
     from app.tools.registry import ToolRegistry
 
@@ -222,11 +242,11 @@ def test_the_loop_stops_at_a_step_boundary_when_shutting_down():
             raise AssertionError("the loop called the provider after shutdown began")
 
     db = SessionLocal()
-    run = RunRepository(db, identity=UNSCOPED).create("stop me", identity="test")
+    run = RunRepository(db, identity=UNSCOPED).create("stop me", identity="test", mode=mode)
     db.commit()
     run_slots.shutting_down.set()
     result = execute_run(db, run, NeverAsked(), ToolRegistry(),
                          RunBudget(max_steps=4, max_wall_clock_seconds=10), label="Fake")
     db.close()
-    assert result.status == RunStatus.FAILED
-    assert result.error == INTERRUPTED_MESSAGE
+    assert result.status == expected
+    assert _status(run.id)[0] == expected.value
