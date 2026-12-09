@@ -1,10 +1,9 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { ArrowUp, Ban, Paperclip, Sparkles } from "lucide-react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import { api } from "@/api/client";
 import { ApiError, type RunDetail } from "@/api/types";
+import { SafeMarkdown } from "@/components/run/SafeMarkdown";
 import { SourceChipStrip } from "@/components/run/SourceChipStrip";
 import { SourcesRail } from "@/components/run/SourcesRail";
 import { StatusBadge } from "@/components/run/StatusBadge";
@@ -160,7 +159,7 @@ export function RunView() {
 
             {answer ? (
               <div className="prose-answer">
-                <ReactMarkdown remarkPlugins={[remarkGfm]}>{answer}</ReactMarkdown>
+                <SafeMarkdown>{answer}</SafeMarkdown>
               </div>
             ) : running ? (
               <div className="animate-breathe text-sm text-[var(--color-muted)]">

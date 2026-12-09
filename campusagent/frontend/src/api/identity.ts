@@ -20,20 +20,29 @@ export function storedToken(): string | null {
   }
 }
 
-/**
- * Ensure a token exists, returning it. Fetches one from the backend on first
- * use and caches it. The in-flight promise is memoised so two early requests
- * racing on load do not mint two identities.
- *
- * Raw fetch, NOT the api client — the client calls this, so routing it back
- * through the client would recurse.
- */
-export async function ensureIdentity(): Promise<string> {
-  const existing = storedToken();
-  if (existing) return existing;
+export function clearIdentity(): void {
+  try {
+    localStorage.removeItem(KEY);
+  } catch {
+    // Storage blocked: nothing stored to clear.
+  }
+}
 
+/**
+ * GET /identity, presenting the current token if there is one. The backend
+ * returns the same token, a refreshed one for the same browser (older than a
+ * week: history is kept), or a new identity if the old one is expired or was
+ * signed with a rotated secret (P1-8). Whatever comes back is stored.
+ *
+ * Raw fetch, NOT the api client: the client calls this, so routing it back
+ * through the client would recurse. The in-flight promise is memoised so two
+ * early requests racing on load do not mint two identities.
+ */
+function fetchIdentity(): Promise<string> {
   if (!inflight) {
+    const current = storedToken();
     inflight = fetch(`${BASE}/api/v1/identity`, {
+      headers: current ? { "X-Identity": current } : {},
       // credentials so the backend can also honour an existing cookie where
       // one is allowed, returning the SAME identity rather than a new one.
       credentials: "include",
@@ -60,4 +69,25 @@ export async function ensureIdentity(): Promise<string> {
       });
   }
   return inflight;
+}
+
+/** Ensure a token exists, returning it. Fetches one on first use. */
+export async function ensureIdentity(): Promise<string> {
+  return storedToken() ?? fetchIdentity();
+}
+
+/**
+ * Once per page load: let the backend refresh the stored token before it can
+ * expire. Fire-and-forget; a failure (backend asleep, offline) is harmless,
+ * because a token that has really expired is caught by the 401 path in the
+ * api client.
+ */
+export function revalidateIdentity(): void {
+  if (storedToken()) fetchIdentity().catch(() => {});
+}
+
+/** After a 401 identity_invalid: drop the dead token and get a working one. */
+export async function replaceIdentity(): Promise<string> {
+  clearIdentity();
+  return fetchIdentity();
 }

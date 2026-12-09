@@ -1,4 +1,4 @@
-import { ensureIdentity, storedToken } from "./identity";
+import { ensureIdentity, replaceIdentity, storedToken } from "./identity";
 import {
   ApiError,
   type CreateRunResponse,
@@ -24,7 +24,7 @@ const BASE = import.meta.env.VITE_API_BASE_URL ?? "";
  * This also requires the backend to allow credentials, which it only does when
  * CORS_ALLOWED_ORIGINS names a real origin. A wildcard silently disables them.
  */
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function request<T>(path: string, init: RequestInit = {}, retried = false): Promise<T> {
   const headers = new Headers(init.headers);
   if (init.body) headers.set("Content-Type", "application/json");
 
@@ -66,6 +66,14 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
           : `Request failed (${response.status})`;
     const reason: RefusalReason | undefined =
       typeof detail === "object" ? detail?.reason : undefined;
+    // The stored identity expired or the server's secret was rotated (P1-8).
+    // Get a working one and retry ONCE; a second 401 is a real error, not a
+    // loop. Without this every request minted a different identity and runs
+    // went missing between requests.
+    if (response.status === 401 && reason === "identity_invalid" && !retried) {
+      await replaceIdentity();
+      return request<T>(path, init, true);
+    }
     throw new ApiError(message, response.status, reason);
   }
 
