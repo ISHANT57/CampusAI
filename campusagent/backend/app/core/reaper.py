@@ -50,7 +50,7 @@ def reap_stale_runs(
       (old, never started) is failed: nothing can ever run it.
     """
     from app.core.config import get_settings
-    from app.core.run_queue import QUEUE_EXPIRED, TRIAL, release_for_resume
+    from app.core.run_queue import QUEUE_EXPIRED, TRIAL, local_keys, queued_since, release_for_resume
 
     cutoff = datetime.now(UTC) - timedelta(seconds=stale_after)
     running = {RunStatus.PLANNING.value, RunStatus.RUNNING.value}
@@ -69,7 +69,7 @@ def reap_stale_runs(
         select(Run).where(
             Run.status == RunStatus.CREATED.value,
             (Run.mode != TRIAL) | Run.mode.is_(None),
-            Run.created_at < cutoff,
+            queued_since() < cutoff,
             excluded,
         ).with_for_update(skip_locked=True)
     ).all()
@@ -79,8 +79,18 @@ def reap_stale_runs(
         select(Run).where(
             Run.status == RunStatus.CREATED.value,
             Run.mode == TRIAL,
-            Run.created_at < expired_cutoff,
+            queued_since() < expired_cutoff,
             excluded,
+        ).with_for_update(skip_locked=True)
+    ).all()
+
+    # Paused for a person's approval (M-23) and never decided. Not excluded
+    # by `exclude`: a paused run is not executing anywhere.
+    approval_cutoff = datetime.now(UTC) - timedelta(seconds=get_settings().approval_timeout_seconds)
+    unanswered = db.scalars(
+        select(Run).where(
+            Run.status == RunStatus.AWAITING_APPROVAL.value,
+            Run.heartbeat_at < approval_cutoff,
         ).with_for_update(skip_locked=True)
     ).all()
 
@@ -100,11 +110,23 @@ def reap_stale_runs(
         run.error = QUEUE_EXPIRED
         logger.warning("expired queued run %s", run.id)
 
-    reaped = len(stale_running) + len(orphaned_queued) + len(expired_queued)
+    for run in unanswered:
+        run.status = RunStatus.FAILED.value
+        run.finished_at = datetime.now(UTC)
+        run.error = APPROVAL_EXPIRED
+        local_keys.pop(run.id)
+        logger.warning("run %s waited for approval too long", run.id)
+
+    reaped = len(stale_running) + len(orphaned_queued) + len(expired_queued) + len(unanswered)
     if reaped:
         db.commit()
     return reaped
 
+
+APPROVAL_EXPIRED = (
+    "This run was waiting for your approval of an action and got no decision in time, "
+    "so it was stopped without carrying the action out. Its trace is preserved."
+)
 
 ABANDONED_MESSAGE = (
     "This run was abandoned — the process running it stopped, most likely "

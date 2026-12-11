@@ -41,6 +41,8 @@ class ToolRegistry:
         idempotent: bool = True,
         terminal: bool = False,
         name: str | None = None,
+        effectful: bool = False,
+        requires_approval: bool | None = None,
     ) -> Callable:
         """Register a function as a tool.
 
@@ -84,6 +86,11 @@ class ToolRegistry:
                 )
             if tool_name in self._tools:
                 raise ValueError(f"duplicate tool name: {tool_name}")
+            if effectful and idempotent:
+                # M-23: a cached or parallel effectful call would happen a
+                # different number of times, or in a different order, than
+                # the person approving it was shown.
+                raise ValueError(f"{tool_name}: an effectful tool must be registered with idempotent=False")
 
             self._tools[tool_name] = Tool(
                 name=tool_name,
@@ -93,6 +100,8 @@ class ToolRegistry:
                 timeout_s=timeout_s,
                 idempotent=idempotent,
                 terminal=terminal,
+                effectful=effectful,
+                requires_approval=effectful if requires_approval is None else requires_approval,
             )
             return fn
 

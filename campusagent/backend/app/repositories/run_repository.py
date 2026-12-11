@@ -17,7 +17,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from decimal import Decimal
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -102,14 +102,58 @@ class RunRepository:
         stops id enumeration."""
         return self.db.scalar(self._scope(select(Run).where(Run.id == run_id)))
 
-    def start(self, run: Run) -> None:
+    def start(self, run: Run) -> bool:
+        """Mark the run running, unless it has already ended or is paused.
+
+        Conditional (M-23), like finish(): a cancel that lands between the
+        claim and this write must stand. The plain assignment this replaces
+        was safe only because the ORM skips writing an unchanged column, and a
+        run paused for approval must never be flipped to running from here.
+        Returns whether the run was started; either way `run` is reloaded."""
         now = datetime.now(UTC)
-        run.status = RunStatus.RUNNING.value
-        # Kept on a resumed run (M-18): elapsed time is the run's, not the
-        # latest attempt's.
-        run.started_at = run.started_at or now
-        run.heartbeat_at = now
+        self.db.flush()
+        result = self.db.execute(
+            update(Run)
+            .where(Run.id == run.id,
+                   Run.status.in_([RunStatus.CREATED.value, RunStatus.PLANNING.value, RunStatus.RUNNING.value]))
+            .values(
+                status=RunStatus.RUNNING.value,
+                # Kept on a resumed run (M-18): elapsed time is the run's, not
+                # the latest attempt's.
+                started_at=func.coalesce(Run.started_at, now),
+                heartbeat_at=now,
+            )
+            .execution_options(synchronize_session=False)
+        )
         self.db.commit()
+        self.db.refresh(run)
+        return result.rowcount == 1
+
+    def pause_for_approval(self, run: Run) -> bool:
+        """running -> awaiting_approval (M-23). False if the run was ended
+        meanwhile (cancelled), in which case it stays ended."""
+        self.db.flush()
+        result = self.db.execute(
+            update(Run)
+            .where(Run.id == run.id, Run.status == RunStatus.RUNNING.value)
+            .values(status=RunStatus.AWAITING_APPROVAL.value, lease_owner=None,
+                    heartbeat_at=datetime.now(UTC))
+            .execution_options(synchronize_session=False)
+        )
+        self.db.commit()
+        self.db.refresh(run)
+        return result.rowcount == 1
+
+    def pending_approval(self, run_id: int) -> Step | None:
+        """The tool_call step a paused run is waiting on: marked pending, with
+        no decision and no result after it. None if there is none."""
+        pending: Step | None = None
+        for step in self.steps(run_id):
+            if step.kind == "tool_call":
+                pending = step if (step.output or {}).get("approval") == "pending" else None
+            elif step.kind in ("approval", "observation"):
+                pending = None
+        return pending
 
     def heartbeat(self, run: Run) -> None:
         run.heartbeat_at = datetime.now(UTC)
@@ -190,8 +234,6 @@ class RunRepository:
         )
 
     def count(self) -> int:
-        from sqlalchemy import func
-
         return self.db.scalar(self._scope(select(func.count(Run.id)))) or 0
 
     # -- steps --------------------------------------------------------------

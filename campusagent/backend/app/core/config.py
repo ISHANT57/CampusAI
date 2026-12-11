@@ -111,6 +111,11 @@ class Settings(BaseSettings):
     # The most recent tool results are never shortened.
     context_keep_recent: int = Field(default=2, ge=1)
 
+    # -- Approval gates (M-23) ------------------------------------------------
+    # A run paused for a person's approval that gets no decision within this
+    # long is failed by the reaper.
+    approval_timeout_seconds: int = Field(default=86_400, ge=60)
+
     # -- Admission control (M-16, core/run_slots.py) -------------------------
     # Runs executing at once in this process. Each holds a thread and a DB
     # connection (pool 5 + 15 overflow) for up to max_wall_clock_seconds;

@@ -5,6 +5,7 @@ const STYLES: Record<string, string> = {
   connecting: "text-[var(--color-muted)]",
   created: "text-[var(--color-muted)]",
   running: "text-[var(--color-accent)]",
+  awaiting_approval: "text-[var(--color-warn)]",
   completed: "text-[var(--color-ok)]",
   failed: "text-[var(--color-bad)]",
   cancelled: "text-[var(--color-warn)]",
@@ -14,7 +15,7 @@ const STYLES: Record<string, string> = {
 /* A `created` run is waiting in the durable queue (M-18): for a moment
    normally, longer when every slot is busy or after a restart put it back.
    "queued" says that; "created" did not. */
-const LABELS: Record<string, string> = { created: "queued" };
+const LABELS: Record<string, string> = { created: "queued", awaiting_approval: "needs your approval" };
 
 export function StatusBadge({ status }: { status: RunStatus | "connecting" }) {
   const live = status === "running" || status === "connecting" || status === "created";

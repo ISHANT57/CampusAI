@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { ArrowUp, Ban, Paperclip, Sparkles } from "lucide-react";
+import { ArrowUp, Ban, Check, Paperclip, ShieldAlert, Sparkles, X } from "lucide-react";
 import { api } from "@/api/client";
-import { ApiError, type RunDetail } from "@/api/types";
+import { ApiError, type PendingApproval, type RunDetail } from "@/api/types";
 import { SafeMarkdown } from "@/components/run/SafeMarkdown";
 import { SourceChipStrip } from "@/components/run/SourceChipStrip";
 import { SourcesRail } from "@/components/run/SourcesRail";
@@ -29,7 +29,10 @@ export function RunView() {
   const { id } = useParams();
   const runId = id ? Number(id) : null;
   const navigate = useNavigate();
-  const stream = useRunStream(runId);
+  // Bumped after an approval decision: the paused run continues, and its
+  // stream (which ended at the pause) has to be opened again.
+  const [generation, setGeneration] = useState(0);
+  const stream = useRunStream(runId, generation);
   const { config, hasProvider } = useProvider();
   const [detail, setDetail] = useState<RunDetail | null>(null);
   const [cancelling, setCancelling] = useState(false);
@@ -49,7 +52,9 @@ export function RunView() {
 
   if (runId == null) return null;
 
-  const running = stream.status === "running" || stream.status === "connecting";
+  const running =
+    stream.status === "running" || stream.status === "connecting" || stream.status === "created";
+  const paused = stream.status === "awaiting_approval";
   const degraded = stream.steps.some((s) => s.unavailable);
   const answer = stream.answer ?? detail?.answer ?? null;
   const error = stream.error ?? detail?.error ?? null;
@@ -113,7 +118,7 @@ export function RunView() {
               {formatSeconds(detail.elapsed_seconds)}
             </span>
           )}
-          {running && (
+          {(running || paused) && (
             <Button
               variant="danger"
               onClick={cancel}
@@ -128,6 +133,14 @@ export function RunView() {
             </Button>
           )}
         </div>
+
+        {paused && stream.pending && (
+          <ApprovalCard
+            runId={runId}
+            pending={stream.pending}
+            onDecided={() => setGeneration((g) => g + 1)}
+          />
+        )}
 
         {stream.reconnecting && (
           // Not a failure: EventSource retries with Last-Event-ID and the trace
@@ -237,6 +250,82 @@ export function RunView() {
         />
       )}
     </div>
+  );
+}
+
+/**
+ * The run has stopped before an action that changes something outside it
+ * (M-23). It shows exactly the tool and the arguments that will run if
+ * approved: approval is of this call, not of the agent in general. Reject
+ * lets the agent carry on without the action; cancel (above) stops the run.
+ */
+function ApprovalCard({
+  runId,
+  pending,
+  onDecided,
+}: {
+  runId: number;
+  pending: PendingApproval;
+  onDecided: () => void;
+}) {
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState<"approve" | "reject" | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+
+  async function decide(kind: "approve" | "reject") {
+    setBusy(kind);
+    setFailure(null);
+    try {
+      const call = kind === "approve" ? api.approveRun : api.rejectRun;
+      await call(runId, pending.step_idx, note.trim() || undefined);
+      onDecided();
+    } catch (e) {
+      const err = e as ApiError;
+      setFailure(
+        err.reason === "stale_approval"
+          ? "This action is no longer the one waiting. Reload the page to see the current one."
+          : err.message,
+      );
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <section
+      aria-label="Approval needed"
+      className="mt-5 rounded-xl border border-[var(--color-warn)]/40 bg-[var(--color-warn)]/5 px-4 py-4"
+    >
+      <div className="flex items-center gap-2 text-sm font-medium text-[var(--color-text)]">
+        <ShieldAlert size={15} className="text-[var(--color-warn)]" />
+        The agent wants to run <span className="mono">{pending.tool}</span>. Nothing has run yet.
+      </div>
+      <pre className="mono mt-3 max-h-64 overflow-auto whitespace-pre-wrap rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-xs text-[var(--color-muted)]">
+        {JSON.stringify(pending.arguments ?? {}, null, 2)}
+      </pre>
+      <input
+        value={note}
+        onChange={(e) => setNote(e.target.value)}
+        maxLength={500}
+        placeholder="Note for the agent (optional)"
+        aria-label="Note for the agent"
+        className="mt-3 w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-1.5 text-sm outline-none placeholder:text-[var(--color-faint)]"
+      />
+      <div className="mt-3 flex gap-2">
+        <Button onClick={() => void decide("approve")} disabled={busy != null} className="h-8 px-3 py-0 text-xs">
+          <Check size={13} /> {busy === "approve" ? "approving…" : "Approve and run"}
+        </Button>
+        <Button
+          variant="danger"
+          onClick={() => void decide("reject")}
+          disabled={busy != null}
+          className="h-8 px-3 py-0 text-xs"
+        >
+          <X size={13} /> {busy === "reject" ? "rejecting…" : "Reject"}
+        </Button>
+      </div>
+      {failure && <p className="mt-2 text-sm text-[var(--color-bad)]">{failure}</p>}
+    </section>
   );
 }
 

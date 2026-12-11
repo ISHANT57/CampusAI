@@ -70,7 +70,12 @@ def execute_claimed(run_id: int, resolved) -> None:
             ))
             return
         tools = registry if resolved.allowed_tools is None else registry.subset(resolved.allowed_tools)
-        execute_run(db, run, resolved.provider, tools, resolved.budget, label=resolved.label)
+        result = execute_run(db, run, resolved.provider, tools, resolved.budget, label=resolved.label)
+        if result.status is RunStatus.AWAITING_APPROVAL and run.mode != TRIAL:
+            # Paused for approval (M-23). A BYOK run's key exists only in this
+            # process; keep it so the run can continue once it is approved.
+            # It is dropped on cancel, on expiry, or when the process exits.
+            local_keys.put(run_id, resolved)
     except Exception as e:  # noqa: BLE001
         # execute_run does not raise for agent-level problems, so reaching here
         # means something structural. The run must not be left `running`

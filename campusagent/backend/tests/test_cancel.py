@@ -299,3 +299,23 @@ def test_cancelling_twice_keeps_the_first_cancel(client):
     again = client.post(f"/api/v1/runs/{run_id}/cancel", headers=headers)
     assert again.status_code == 200
     assert _get(run_id).finished_at == first
+
+
+def test_a_cancel_between_the_claim_and_the_start_is_not_overwritten():
+    """A cancel that lands between claim() and start() must stand.
+
+    The old start() assigned `running` unconditionally and survived this only
+    because SQLAlchemy skips writing a column set to the value it already
+    holds in memory (claim() had loaded `running`). Since M-23 start() is a
+    conditional UPDATE, so the guarantee no longer rests on that detail. This
+    test passes on both versions; it guards the behaviour, not a past bug."""
+    run_id = _new_run()
+    db = SessionLocal()
+    run = claim(db, run_id=run_id)
+    _cancel_from_another_session(run_id)
+    provider = Scripted([])
+    result = execute_run(db, run, provider, ToolRegistry(), _budget(), label="fake")
+    db.close()
+    assert result.status is RunStatus.CANCELLED
+    assert provider.calls == 0
+    assert _get(run_id).status == RunStatus.CANCELLED.value

@@ -18,12 +18,16 @@ interface Props {
  * two rows in the database, one action to a reader.
  */
 export function Timeline({ steps, running, idleSeconds }: Props) {
-  const observations = new Map<string, StreamStep>();
+  // Pair each observation with the latest tool_call before it that has none
+  // yet. Usually that is the step right before it; after an approval (M-23)
+  // the decision sits between the two.
+  const observations = new Map<number, StreamStep>();
+  let open: StreamStep | null = null;
   for (const step of steps) {
-    if (step.kind === "observation" && step.tool) {
-      // Pair with the tool_call immediately before it. Keyed by index so two
-      // calls to the same tool in one run do not collapse into each other.
-      observations.set(`${step.tool}:${step.idx - 1}`, step);
+    if (step.kind === "tool_call") open = step;
+    else if (step.kind === "observation" && open && open.tool === step.tool) {
+      observations.set(open.idx, step);
+      open = null;
     }
   }
 
@@ -35,7 +39,7 @@ export function Timeline({ steps, running, idleSeconds }: Props) {
 
     if (step.kind === "tool_call") {
       number += 1;
-      const observation = observations.get(`${step.tool}:${step.idx}`);
+      const observation = observations.get(step.idx);
       const isLast = i === steps.length - 1;
       rendered.push(
         <Row key={step.idx} number={number}>
@@ -83,6 +87,22 @@ export function Timeline({ steps, running, idleSeconds }: Props) {
           <div className="rounded-lg border-l-2 border-[var(--color-warn)] bg-[var(--color-surface)] px-4 py-3 text-sm text-[var(--color-muted)]">
             {String(step.output?.text ?? "")}
           </div>
+        </Row>,
+      );
+      return;
+    }
+
+    if (step.kind === "approval") {
+      const approved = step.output?.decision === "approved";
+      const note = step.output?.note ? ` — “${String(step.output.note)}”` : "";
+      rendered.push(
+        <Row key={step.idx} label="approval">
+          <p
+            className={`px-1 py-1 text-sm ${approved ? "text-[var(--color-ok)]" : "text-[var(--color-warn)]"}`}
+          >
+            {approved ? `You approved ${step.tool ?? "this action"}` : `You rejected ${step.tool ?? "this action"}`}
+            {note}
+          </p>
         </Row>,
       );
       return;

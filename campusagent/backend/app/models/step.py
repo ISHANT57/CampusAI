@@ -60,6 +60,7 @@ class StepKind(str, enum.Enum):
     TOOL_CALL = "tool_call"      # what was invoked, with which args
     OBSERVATION = "observation"  # what came back — UNTRUSTED DATA
     REFLECTION = "reflection"    # critique after a trigger fired
+    APPROVAL = "approval"        # a person's decision on a paused tool call (M-23)
     FINAL = "final"              # the answer
     ERROR = "error"              # unrecoverable failure
 
