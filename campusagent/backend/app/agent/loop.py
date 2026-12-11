@@ -17,13 +17,14 @@ that dies with a stack trace has thrown away the work it already did.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from campusai_llm.base import LLMProvider, Message
 from sqlalchemy.orm import Session
 
 from app.agent import prompts
-from app.agent.context import compact
+from app.agent.context import ObservationDedup, PriorTurn, compact, session_context, tool_output
 from app.agent.egress import UrlProvenance
 from app.agent.reflection import FAILURE_STREAK, FAILURES, UNCITED, failure_note, is_uncited, uncited_note
 from app.agent.selector import Outcome, next_action
@@ -75,6 +76,11 @@ class Orchestration:
     max_reflections: int = 1
     context_max_chars: int = 24_000
     context_keep_recent: int = 2
+    # M-29: cut one tool result above this many tokens (0 = never), and how
+    # much of the session's earlier goals and answers a run sees (0 = none).
+    tool_output_max_tokens: int = 1_500
+    session_history_max_tokens: int = 1_200
+    session_history_runs: int = 10
     # M-26: "provenance" lets web_read fetch only URLs from the goal or a
     # web_search result; "open" turns the check off (egress.py).
     egress_policy: str = "provenance"
@@ -89,6 +95,9 @@ class Orchestration:
             max_reflections=s.max_reflections,
             context_max_chars=s.context_max_chars,
             context_keep_recent=s.context_keep_recent,
+            tool_output_max_tokens=s.tool_output_max_tokens,
+            session_history_max_tokens=s.session_history_max_tokens,
+            session_history_runs=s.session_history_runs,
             egress_policy=s.web_egress_policy,
         )
 
@@ -186,7 +195,27 @@ def execute_run(
     goal = run.goal
     label = label or run.model or "unknown"
 
-    messages: list[Message] = prompts.initial_messages(goal)
+    # M-29: a follow-up goal in a session sees the session's earlier goals
+    # and answers (the same caller's only), newest whole, older folded.
+    session = None
+    if run.session_id and orchestration.session_history_max_tokens > 0 and orchestration.session_history_runs > 0:
+        prior_runs = repo.session_turns(run, limit=orchestration.session_history_runs)
+        session = session_context([PriorTurn(r.goal, r.final_answer or "") for r in prior_runs],
+                                  orchestration.session_history_max_tokens)
+    messages: list[Message] = prompts.initial_messages(goal, session=session)
+    # Which prompt template this run was given, recorded once (the first
+    # attempt's version stands on a resume).
+    if run.prompt_version is None:
+        repo.set_prompt_version(run, prompts.PROMPT_VERSION)
+    dedup = ObservationDedup()
+
+    def observe(name: str, result: ToolResult) -> Message:
+        """A tool result as the transcript carries it (M-29): cut to the
+        per-result token limit, and a pointer instead of a repeat."""
+        body = tool_output(_render_result(result), orchestration.tool_output_max_tokens)
+        body = dedup.body(name, body, result.ok, messages, at=len(messages))
+        return Message(role="user", content=prompts.render_observation(
+            name, body, ok=result.ok, unavailable=result.unavailable))
     consecutive_retries = 0
     warned = False
     # How many tool observations this run has gathered. Used only to decide
@@ -205,7 +234,7 @@ def execute_run(
     # and carry on, rather than starting the goal over.
     prior = repo.steps(run.id)
     if prior:
-        restored = _restore(prior, messages, budget, run, provenance)
+        restored = _restore(prior, messages, budget, run, provenance, observe=observe)
         observations, reflections, tools_used = (
             restored.observations, restored.reflections, restored.tools_used,
         )
@@ -231,8 +260,7 @@ def execute_run(
             name = call_step.tool_name or "unknown"
             messages.append(Message(role="assistant",
                                     content=prompts.render_action(thought, name, call_step.input or {})))
-            messages.append(Message(role="user", content=prompts.render_observation(
-                name, _render_result(result), ok=result.ok, unavailable=result.unavailable)))
+            messages.append(observe(name, result))
 
     def emit(kind: str, payload: dict) -> None:
         if on_step:
@@ -309,7 +337,8 @@ def execute_run(
         if compaction.compacted:
             emit("compacted", {"observations": compaction.compacted,
                                "chars_before": compaction.chars_before,
-                               "chars_after": compaction.chars_after})
+                               "chars_after": compaction.chars_after,
+                               "tokens_after": compaction.tokens_after})
 
         budget.consume()
         # has_evidence changes how a text-only reply is read: once a tool has
@@ -464,12 +493,7 @@ def execute_run(
                 content=prompts.render_action(decision.thought if i == 0 else None,
                                               call.name, call.arguments),
             ))
-            messages.append(Message(
-                role="user",
-                content=prompts.render_observation(
-                    call.name, _render_result(result), ok=result.ok, unavailable=result.unavailable
-                ),
-            ))
+            messages.append(observe(call.name, result))
 
         if len(asked) > len(calls):
             messages.append(Message(role="user", content=prompts.batch_truncated(len(calls), len(asked))))
@@ -498,7 +522,8 @@ class _Restored:
 
 
 def _restore(steps: list[Step], messages: list[Message], budget: RunBudget, run: Run,
-             provenance: UrlProvenance | None = None) -> _Restored:
+             provenance: UrlProvenance | None = None, *,
+             observe: Callable[[str, ToolResult], Message] | None = None) -> _Restored:
     """Rebuild a resumed run's transcript and budget from its stored steps.
     Mutates `messages` and `budget`.
 
@@ -554,7 +579,7 @@ def _restore(steps: list[Step], messages: list[Message], budget: RunBudget, run:
             messages.append(Message(
                 role="assistant", content=prompts.render_action(thought, name, call.input or {}),
             ))
-            messages.append(Message(
+            messages.append(observe(name, result) if observe is not None else Message(
                 role="user",
                 content=prompts.render_observation(
                     name, _render_result(result), ok=result.ok, unavailable=result.unavailable

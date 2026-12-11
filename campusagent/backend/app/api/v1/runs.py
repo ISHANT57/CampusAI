@@ -173,6 +173,8 @@ class RunView(BaseModel):
     completion_tokens: int = 0
     elapsed_seconds: float | None = None
     created_at: str | None = None
+    # M-29: which prompt template the run was given.
+    prompt_version: str | None = None
     pending_approval: PendingApproval | None = None
     steps: list[StepView]
 
@@ -343,6 +345,7 @@ def get_run(
         prompt_tokens=run.prompt_tokens, completion_tokens=run.completion_tokens,
         elapsed_seconds=_elapsed(run),
         created_at=run.created_at.isoformat() if run.created_at else None,
+        prompt_version=run.prompt_version,
         pending_approval=_pending_view(repo, run),
         steps=[
             StepView(idx=s.idx, kind=s.kind, tool_name=s.tool_name, input=s.input,

@@ -96,6 +96,25 @@ class RunRepository:
         self.db.refresh(run)
         return run
 
+    def session_turns(self, run: Run, *, limit: int) -> list[Run]:
+        """The completed runs before `run` in its session, oldest first, the
+        newest `limit` of them (M-29). Same tenant AND same caller only: a
+        session id is chosen by the client, so without the identity filter a
+        guessed id would put someone else's questions in this run's prompt.
+        A run with no identity (a test, the CLI) gets no history."""
+        if not run.session_id or not run.identity or limit <= 0:
+            return []
+        stmt = (select(Run)
+                .where(Run.tenant_id == run.tenant_id, Run.identity == run.identity,
+                       Run.session_id == run.session_id, Run.id < run.id,
+                       Run.status == RunStatus.COMPLETED.value, Run.final_answer.is_not(None))
+                .order_by(Run.id.desc()).limit(limit))
+        return list(reversed(self.db.scalars(stmt).all()))
+
+    def set_prompt_version(self, run: Run, version: str) -> None:
+        run.prompt_version = version
+        self.db.commit()
+
     def get(self, run_id: int) -> Run | None:
         """Returns None for another caller's run, so a missing run and an
         unauthorised one are indistinguishable to the caller — which is what

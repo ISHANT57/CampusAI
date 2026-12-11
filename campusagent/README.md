@@ -97,6 +97,8 @@ Configuration lives in `backend/app/core/config.py`. The app checks it at startu
 | `GEMINI_API_KEY`, `GEMINI_MODEL` | see above | Gemini credentials and model |
 | `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, `OPENROUTER_ALLOW_FALLBACKS` | see above | OpenRouter credentials, model and upstream pinning |
 | `HOSTED_PROVIDER`, `HOSTED_MODEL`, `HOSTED_API_KEY` | for trial mode | The key behind hosted trial runs (not in `.env.example`) |
+| `TOOL_OUTPUT_MAX_TOKENS` | `1500` | One tool result above this (estimated) reaches the model as its head and tail with a note; the trace keeps it whole. An identical result already in the transcript is sent as a one-line pointer instead (M-29) |
+| `SESSION_HISTORY_MAX_TOKENS`, `SESSION_HISTORY_RUNS` | `1200`, `10` | A run with a `session_id` sees the same caller's earlier completed goals and answers in that session, fenced as untrusted data: newest whole, older folded into one line. Each run records its `prompt_version` (M-29) |
 | `HOSTED_FALLBACK_PROVIDER`, `HOSTED_FALLBACK_MODEL`, `HOSTED_FALLBACK_API_KEY` | blank | Optional second hosted model. A new trial run starts on it while the primary's circuit is open; a run never switches part-way, and BYOK never falls back (M-27) |
 | `LLM_RETRY_ATTEMPTS`, `LLM_RETRY_MAX_DELAY_SECONDS` | `2`, `8` | Tries of one model call on 429/5xx/timeout, with backoff or the provider's Retry-After (a longer wait is not taken) |
 | `LLM_BREAKER_FAILURES`, `LLM_BREAKER_RESET_SECONDS` | `5`, `30` | Consecutive transient failures that open a model's circuit (per credential), and how long before one probe call. Hosted circuits show on `/health/deps` |

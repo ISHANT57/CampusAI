@@ -128,6 +128,14 @@ class Settings(BaseSettings):
     context_max_chars: int = Field(default=24_000, ge=4_000)
     # The most recent tool results are never shortened.
     context_keep_recent: int = Field(default=2, ge=1)
+    # M-29: one tool result above this many (estimated) tokens reaches the
+    # model as its opening and end with a note of the cut. The trace keeps it
+    # whole. 0 = never cut.
+    tool_output_max_tokens: int = Field(default=1_500, ge=0)
+    # M-29: earlier goals and answers of the same session (same caller) given
+    # to a follow-up run, newest whole, older folded into one line. 0 = off.
+    session_history_max_tokens: int = Field(default=1_200, ge=0)
+    session_history_runs: int = Field(default=10, ge=0, le=50)
 
     # -- Approval gates (M-23) ------------------------------------------------
     # A run paused for a person's approval that gets no decision within this

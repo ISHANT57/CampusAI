@@ -96,6 +96,9 @@ class Run(Base):
     plan_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
     final_answer: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Which prompt template the run was given (M-29): agent/<n>+<fingerprint>,
+    # see agent/prompts.PROMPT_VERSION. NULL for runs before M-29.
+    prompt_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     # Budget counters (M19). Denormalised onto the run rather than summed from
