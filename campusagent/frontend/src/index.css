@@ -213,3 +213,42 @@
     display: none;
   }
 }
+
+/* Landing page (M-38). Dark, unlike the app: a marketing page wants contrast
+   for one product shot, and the shot itself is the app's own light theme. */
+@layer utilities {
+  @keyframes landing-rise {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+  .landing-rise {
+    animation: landing-rise 0.45s ease-out both;
+  }
+
+  .landing-grid {
+    background-image:
+      linear-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255, 255, 255, 0.045) 1px, transparent 1px);
+    background-size: 56px 56px;
+    mask-image: radial-gradient(ellipse at 50% 0%, black 30%, transparent 75%);
+  }
+
+  .landing-text-gradient {
+    background: linear-gradient(180deg, #ffffff 30%, #a5acb8 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .landing-rise {
+      animation: none;
+    }
+  }
+}

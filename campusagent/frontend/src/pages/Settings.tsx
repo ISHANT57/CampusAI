@@ -53,7 +53,7 @@ export function Settings() {
   return (
     <div className="mx-auto max-w-2xl px-4 py-6">
       <Link
-        to="/"
+        to="/app"
         className="mb-6 flex items-center gap-1.5 text-sm text-[var(--color-muted)] hover:text-[var(--color-text)]"
       >
         <ArrowLeft size={14} /> Back

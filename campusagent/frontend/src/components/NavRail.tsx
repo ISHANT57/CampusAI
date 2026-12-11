@@ -36,7 +36,7 @@ export function NavRail() {
         >
           <Menu size={20} />
         </button>
-        <Link to="/" className="flex items-center gap-1.5 text-sm font-semibold text-[var(--color-text)]">
+        <Link to="/app" className="flex items-center gap-1.5 text-sm font-semibold text-[var(--color-text)]">
           <Sparkles size={16} className="text-[var(--color-accent)]" />
           CampusBrain <span className="text-[var(--color-accent)]">Agent</span>
         </Link>
@@ -82,7 +82,7 @@ function SidebarContent({ runs, onNavigate }: { runs: RunSummary[]; onNavigate: 
   return (
     <div className="flex h-full flex-col">
       <Link
-        to="/"
+        to="/app"
         onClick={onNavigate}
         className="flex items-center gap-2 px-4 py-4 text-sm font-semibold text-[var(--color-text)]"
       >
@@ -96,7 +96,7 @@ function SidebarContent({ runs, onNavigate }: { runs: RunSummary[]; onNavigate: 
 
       <div className="px-3">
         <Link
-          to="/"
+          to="/app"
           onClick={onNavigate}
           className="flex items-center justify-center gap-2 rounded-xl bg-[var(--color-accent)] px-3 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[var(--color-accent-hover)]"
         >

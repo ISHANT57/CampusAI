@@ -12,7 +12,7 @@ test("home page loads, shows the goal input, and prompts for a provider", async 
     route.fulfill({ json: { runs: [], total: 0 } }),
   );
 
-  await page.goto("/");
+  await page.goto("/app");
 
   await expect(page.getByRole("heading", { name: "What should the agent do?" })).toBeVisible();
   await expect(page.getByPlaceholder(/Ask anything about Sitare/)).toBeVisible();
@@ -22,4 +22,21 @@ test("home page loads, shows the goal input, and prompts for a provider", async 
   // what a first-time visitor should see.
   await expect(page.getByRole("link", { name: /Connect an AI provider/ })).toBeVisible();
   await expect(page.getByRole("button", { name: "Run" })).toBeDisabled();
+});
+
+test("landing page loads and leads to the app", async ({ page }) => {
+  await page.route("**/api/v1/identity", (route) =>
+    route.fulfill({ json: { token: "e2e-test-token" } }),
+  );
+  await page.route("**/api/v1/runs*", (route) =>
+    route.fulfill({ json: { runs: [], total: 0 } }),
+  );
+
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 1, name: "Your campus, answered." })).toBeVisible();
+  await expect(page.getByRole("button", { name: /pause demo|play demo/i })).toBeVisible();
+
+  await page.getByRole("link", { name: /Ask your first question/ }).click();
+  await expect(page).toHaveURL(/\/app$/);
+  await expect(page.getByRole("heading", { name: "What should the agent do?" })).toBeVisible();
 });
