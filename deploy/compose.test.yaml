@@ -1,0 +1,61 @@
+# Test fixtures for the whole stack (M-35 failure experiments, M-36 load
+# tests). NEVER for a real deployment: it disables rate limits, raises the
+# trial quota and points trial runs at a scripted model.
+#
+#   docker compose -f deploy/compose.yaml -f deploy/compose.test.yaml ...
+#
+# The agent's trial model is the mock (deploy/mockllm), reached the way a
+# local Ollama is (M-32). Knowledge search uses keyword mode: Brain has no
+# embedding key here.
+
+services:
+  mockllm:
+    image: python:3.12-alpine
+    command: ["python", "/srv/server.py"]
+    environment:
+      MOCK_LATENCY_MS: ${MOCK_LATENCY_MS:-400}
+      MOCK_JITTER_MS: ${MOCK_JITTER_MS:-100}
+    volumes:
+      - ./mockllm:/srv:ro
+    # Published on 127.0.0.1 for the experiment scripts' fault controls.
+    ports:
+      - "127.0.0.1:${MOCKLLM_PORT:-18434}:11434"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:11434/health')"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  agent:
+    environment:
+      HOSTED_PROVIDER: ollama
+      # Any catalogue model that supports tools: the agent then sends tool
+      # definitions. The mock ignores the model id.
+      HOSTED_MODEL: qwen2.5:3b
+      HOSTED_API_KEY: ""
+      HOSTED_BASE_URL: http://mockllm:11434/v1
+      HOSTED_ALLOW_PRIVATE: "true"
+      KNOWLEDGE_SEARCH_MODE: keyword
+      RATELIMIT_ENABLED: "false"
+      TRIAL_RUNS_PER_IDENTITY: "100000"
+      TRIAL_RUNS_PER_IP: "100000"
+      TRIAL_GLOBAL_DAILY_RUNS: "1000000"
+      MAX_CONCURRENT_RUNS: ${MAX_CONCURRENT_RUNS:-8}
+      MAX_QUEUED_RUNS: ${MAX_QUEUED_RUNS:-200}
+      MAX_STREAMS_TOTAL: "500"
+      MAX_STREAMS_PER_IDENTITY: "500"
+      REAPER_INTERVAL_SECONDS: ${REAPER_INTERVAL_SECONDS:-30}
+      # Short, so the provider-hang experiment (M-35) takes seconds.
+      LLM_TIMEOUT: ${LLM_TIMEOUT:-15}
+      # Pools sized toward the request threadpool (40) plus the run slots
+      # (M-36), inside Postgres's default 100 connections for both apps.
+      DB_POOL_SIZE: ${AGENT_DB_POOL_SIZE:-10}
+      DB_MAX_OVERFLOW: ${AGENT_DB_MAX_OVERFLOW:-35}
+    depends_on:
+      mockllm: {condition: service_healthy}
+
+  brain:
+    environment:
+      RATELIMIT_ENABLED: "false"
+      DB_POOL_SIZE: ${BRAIN_DB_POOL_SIZE:-10}
+      DB_MAX_OVERFLOW: ${BRAIN_DB_MAX_OVERFLOW:-30}

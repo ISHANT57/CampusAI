@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.core import service_keys
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.observability import tenant_id_var, user_id_var
+from app.core.observability import set_caller
 from app.core.security import InvalidTokenError, decode_access_token
 from app.models.organization import Organization
 from app.models.user import User, UserRole
@@ -59,8 +59,7 @@ def get_current_user(
     # Ambient, for the http_request log line only (Phase 7) -- see
     # observability.py. Set here rather than in each endpoint because this is
     # the single place a JWT caller is resolved.
-    tenant_id_var.set(user.org_id)
-    user_id_var.set(user.id)
+    set_caller(tenant_id=user.org_id, user_id=user.id)
     return user
 
 
@@ -147,7 +146,7 @@ def _org_key_principal(db: Session, raw: str, scope: str | None) -> SearchPrinci
             detail=f"This service key does not have the '{scope}' scope",
         )
     _public_or_403(db, key.org_id)
-    tenant_id_var.set(key.org_id)
+    set_caller(tenant_id=key.org_id)
     return SearchPrincipal(org_id=key.org_id, user_id=None, service_key_id=key.id,
                            scopes=tuple(key.scope_list))
 
@@ -191,7 +190,7 @@ def require_search_access(
             # to per-org keys; unset SERVICE_API_KEY to turn it off.
             org_id = settings.service_api_key_org_id
             _public_or_403(db, org_id)
-            tenant_id_var.set(org_id)  # user_id stays None: a machine caller has no user row
+            set_caller(tenant_id=org_id)  # user_id stays None: a machine caller has no user row
             return SearchPrincipal(org_id=org_id, user_id=None)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid API key")
 

@@ -1,0 +1,11 @@
+# M-34. Scrapes the apps' metrics ports inside the compose network (never
+# published). `job` is the service; `tenant` comes from the apps' labels.
+global:
+  scrape_interval: 5s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: campusbrain
+    static_configs: [{ targets: ["brain:9464"] }]
+  - job_name: campusagent
+    static_configs: [{ targets: ["agent:9464"] }]

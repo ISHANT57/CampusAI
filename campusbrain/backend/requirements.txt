@@ -20,5 +20,13 @@ unstructured[docx,pptx,xlsx,csv,md]==0.15.13
 langchain-text-splitters==0.3.0
 qdrant-client==1.11.3
 slowapi==0.1.9
+# Traces and metrics (M-34). Off unless configured: OTEL_EXPORTER_OTLP_ENDPOINT
+# for traces, METRICS_PORT for Prometheus (campusai_llm.telemetry).
+opentelemetry-api==1.28.2
+opentelemetry-sdk==1.28.2
+opentelemetry-exporter-otlp-proto-http==1.28.2
+opentelemetry-instrumentation-fastapi==0.49b2
+opentelemetry-instrumentation-sqlalchemy==0.49b2
+prometheus-client==0.21.0
 httpx==0.28.1
 pytest==8.3.3

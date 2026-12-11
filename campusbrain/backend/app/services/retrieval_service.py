@@ -3,6 +3,8 @@ import re
 from sqlalchemy import text as sql_text
 from sqlalchemy.orm import Session
 
+from campusai_llm import telemetry as otel
+
 from app.core.config import settings
 from app.infrastructure import cache, vector_store
 from app.infrastructure.embeddings.provider import get_embedding_provider
@@ -19,6 +21,7 @@ RRF_K = 60
 RERANK_CANDIDATES = 20
 
 
+@otel.traced("brain.embed_query")
 def _embed_query(query: str) -> list[float]:
     """Embed a query, through the cache when one is configured.
 
@@ -36,6 +39,7 @@ def _embed_query(query: str) -> list[float]:
     return vector
 
 
+@otel.traced("brain.retrieve.semantic")
 def semantic_search(org_id: int, query: str, top_k: int = 5, db: Session | None = None) -> list[dict]:
     """Embed the query and return the top-k nearest chunks from this org's
     collection only. Cross-org isolation is structural: we only ever query
@@ -168,6 +172,7 @@ def _discriminating_terms(db: Session, org_id: int, terms: list[str]) -> list[st
     return rare or terms
 
 
+@otel.traced("brain.retrieve.keyword")
 def keyword_search(db: Session, org_id: int, query: str, top_k: int = 5) -> list[dict]:
     """Postgres full-text search. Catches exact terms (course codes, acronyms,
     proper nouns) that embeddings blur together."""
@@ -209,6 +214,7 @@ def keyword_search(db: Session, org_id: int, query: str, top_k: int = 5) -> list
     ]
 
 
+@otel.traced("brain.retrieve.hybrid")
 def hybrid_search(db: Session, org_id: int, query: str, top_k: int = 5) -> list[dict]:
     """Reciprocal Rank Fusion of semantic + keyword results, then a rerank.
 

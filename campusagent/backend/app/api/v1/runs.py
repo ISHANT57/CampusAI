@@ -41,6 +41,7 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request, Response, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
@@ -107,6 +108,41 @@ class CreateRunResponse(BaseModel):
     mode: str
     provider: str
     model: str
+
+
+# Idempotency-Key (M-35): any printable ASCII, as the IETF draft allows; a
+# UUID in practice. Longer keys are refused rather than truncated, since two
+# keys that differ only past the cut would otherwise collide.
+_IDEMPOTENCY_KEY_MAX = 128
+
+
+class _Replayed(Exception):
+    """This request repeats one that already created a run."""
+
+    def __init__(self, run) -> None:
+        self.run = run
+
+
+def _idempotency_key(value: str | None) -> str | None:
+    if value is None:
+        return None
+    if not (0 < len(value) <= _IDEMPOTENCY_KEY_MAX) or not value.isascii() or not value.isprintable():
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail={
+            "message": f"Idempotency-Key must be 1-{_IDEMPOTENCY_KEY_MAX} printable ASCII characters.",
+            "reason": "bad_idempotency_key"})
+    return value
+
+
+def _replay(run, goal: str, response: Response) -> CreateRunResponse:
+    """The first request's run, for a repeat of it. The same key with a
+    different goal is a client bug, not a retry: refused, not merged."""
+    if run.goal != goal:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail={
+            "message": "This Idempotency-Key was already used for a different goal.",
+            "reason": "idempotency_key_reused"})
+    response.headers["Idempotent-Replayed"] = "true"
+    return CreateRunResponse(run_id=run.id, status=run.status, mode=run.mode or "",
+                             provider=run.provider_name or "", model=run.model or "")
 
 
 class StepView(BaseModel):
@@ -195,6 +231,7 @@ def create_run(
     response: Response,
     identity: Identity = Depends(current_identity),
     db: Session = Depends(get_db),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ):
     """Accept a goal and start working on it.
 
@@ -203,7 +240,18 @@ def create_run(
     client can act on, not a run that fails silently in the background thirty
     seconds later. It is also not recorded as a failed run, because the agent
     never attempted anything.
+
+    With an Idempotency-Key header (M-35), a repeat of a request that already
+    created a run -- a client retry after a lost response, a double click --
+    gets that run back (with `Idempotent-Replayed: true`) instead of starting
+    a second one and spending a second trial run.
     """
+    key = _idempotency_key(idempotency_key)
+    if key is not None:
+        existing = RunRepository(db, identity=UNSCOPED).by_idempotency_key(identity.key, key)
+        if existing is not None:
+            return _replay(existing, payload.goal, response)
+
     context = RunContext(
         mode=Mode.BYOK if payload.byok else Mode.TRIAL,
         identity=identity.key,
@@ -234,19 +282,32 @@ def create_run(
                         "reason": "busy"},
                 headers={"Retry-After": "15"},
             )
-        return _admit_run(request, payload, background, identity, db, context, ip_hash, reserved)
+        return _admit_run(request, payload, background, identity, db, context, ip_hash, reserved, key)
+    except _Replayed as r:
+        # Two copies arrived together and the other one created the run.
+        if reserved:
+            run_slots.release()
+        return _replay(r.run, payload.goal, response)
     except BaseException:
         if reserved:
             run_slots.release()
         raise
 
 
-def _admit_run(request, payload, background, identity, db, context, ip_hash, reserved) -> CreateRunResponse:
+def _admit_run(request, payload, background, identity, db, context, ip_hash, reserved,
+               idempotency_key=None) -> CreateRunResponse:
     quota_check = None
     if context.mode is Mode.TRIAL:
         # Held until the commit that inserts the run, so concurrent trial
         # requests cannot all pass the count before any of them inserts.
         trial_creation_lock(db)
+        # A concurrent copy of this request may have created the run while
+        # this one waited for the lock: return it, not a quota refusal.
+        if idempotency_key is not None:
+            existing = RunRepository(db, identity=UNSCOPED).by_idempotency_key(identity.key, idempotency_key)
+            if existing is not None:
+                db.rollback()
+                raise _Replayed(existing)
         quota_check = make_quota_check(db, ip_hash)
 
     try:
@@ -263,15 +324,26 @@ def _admit_run(request, payload, background, identity, db, context, ip_hash, res
         )
         raise HTTPException(status_code=code, detail={"message": str(e), "reason": e.reason}) from e
 
-    run = RunRepository(db, identity=UNSCOPED).create(
-        payload.goal,
-        session_id=payload.session_id,
-        mode=resolved.mode.value,
-        provider_name=resolved.provider_name,
-        model=resolved.model,
-        identity=identity.key,
-        client_ip_hash=ip_hash,
-    )
+    repo = RunRepository(db, identity=UNSCOPED)
+    try:
+        run = repo.create(
+            payload.goal,
+            session_id=payload.session_id,
+            mode=resolved.mode.value,
+            provider_name=resolved.provider_name,
+            model=resolved.model,
+            identity=identity.key,
+            client_ip_hash=ip_hash,
+            idempotency_key=idempotency_key,
+        )
+    except IntegrityError:
+        # The unique index caught a concurrent copy of this request (M-35):
+        # both passed the lookup in create_run before either inserted.
+        db.rollback()
+        existing = repo.by_idempotency_key(identity.key, idempotency_key) if idempotency_key else None
+        if existing is None:
+            raise
+        raise _Replayed(existing) from None
     run_id = run.id
 
     # A BYOK key is held in memory only, for this process to run it with

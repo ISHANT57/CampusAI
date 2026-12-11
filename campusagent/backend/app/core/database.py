@@ -29,8 +29,9 @@ engine = create_engine(
     # and the connection string uses Neon's pooler, which multiplexes — so
     # a modestly larger pool is safe and headroom matters when several runs
     # and stream polls overlap.
-    pool_size=5,
-    max_overflow=15,
+    # DB_POOL_SIZE / DB_MAX_OVERFLOW (M-36); defaults 5 and 15.
+    pool_size=settings.db_pool_size,
+    max_overflow=settings.db_max_overflow,
     # Fail fast rather than hang: if the pool is genuinely exhausted, a request
     # that waited 30s (the default) has already lost the client. 10s surfaces
     # the real problem instead of masking it as a slow response.

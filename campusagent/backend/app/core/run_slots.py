@@ -95,6 +95,11 @@ class StreamSlots:
         with self._lock:
             self._by_identity.clear()
 
+    @property
+    def open_count(self) -> int:
+        with self._lock:
+            return sum(self._by_identity.values())
+
     def close(self, identity: str) -> None:
         with self._lock:
             self._by_identity[identity] -= 1

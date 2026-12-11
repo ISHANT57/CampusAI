@@ -15,6 +15,13 @@
 #   web          both frontends      8080 (agent UI), 8081 (Brain admin UI)
 #   ops          backup / restore    run on demand: `--profile ops run --rm ops ...`
 #   ollama       local models (M-32) only with `--profile local-llm`; not published
+#   jaeger, prometheus, grafana   traces, metrics, dashboard (M-34), only with
+#                `--profile observability`; UIs on 127.0.0.1: 16686, 9090, 3000
+#
+# Each app serves Prometheus metrics on port 9464 inside this network only.
+# Traces go to OTEL_EXPORTER_OTLP_ENDPOINT when set (http://jaeger:4318 with
+# the observability profile). deploy/compose.test.yaml adds the test fixtures
+# for the M-35 experiments and M-36 load tests.
 #
 # Every image is pinned. Application images are tagged ${CAMPUSAI_VERSION}
 # (default "local"): a rollback is re-tagging and `up -d` (RUNBOOK.md).
@@ -86,6 +93,9 @@ services:
       CORS_ALLOWED_ORIGINS: ${BRAIN_CORS_ORIGINS:-http://localhost:8081,http://localhost:8080}
       ADMIN_EMAIL: ${ADMIN_EMAIL:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      METRICS_PORT: "9464"
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      CAMPUSAI_VERSION: ${CAMPUSAI_VERSION:-local}
     ports:
       - "${BRAIN_PORT:-8000}:8000"
     depends_on:
@@ -122,6 +132,11 @@ services:
       HOSTED_FALLBACK_BASE_URL: ${HOSTED_FALLBACK_BASE_URL:-}
       HOSTED_ALLOW_PRIVATE: ${HOSTED_ALLOW_PRIVATE:-false}
       CORS_ALLOWED_ORIGINS: ${AGENT_CORS_ORIGINS:-http://localhost:8080}
+      # hybrid needs Brain's embedding key; keyword works without one.
+      KNOWLEDGE_SEARCH_MODE: ${KNOWLEDGE_SEARCH_MODE:-hybrid}
+      METRICS_PORT: "9464"
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      CAMPUSAI_VERSION: ${CAMPUSAI_VERSION:-local}
     ports:
       - "${AGENT_PORT:-8001}:8000"
     depends_on:
@@ -156,6 +171,51 @@ services:
     volumes:
       - ollama_models:/root/.ollama
 
+  # --- observability (M-34) ---------------------------------------------------
+  # UIs bound to 127.0.0.1 only. Grafana is view-only and anonymous: no login
+  # and no admin password to leak; dashboards are provisioned from files.
+  jaeger:
+    image: jaegertracing/all-in-one:1.60.0
+    profiles: ["observability"]
+    <<: *restart
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+      SPAN_STORAGE_TYPE: memory
+      MEMORY_MAX_TRACES: "20000"
+    ports:
+      - "127.0.0.1:${JAEGER_UI_PORT:-16686}:16686"
+
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    profiles: ["observability"]
+    <<: *restart
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=7d"]
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+
+  grafana:
+    image: grafana/grafana:11.2.0
+    profiles: ["observability"]
+    <<: *restart
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_AUTH_BASIC_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/campusai-overview.json
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    depends_on: [prometheus, jaeger]
+
   ops:
     image: campusai/ops:${CAMPUSAI_VERSION:-local}
     build: ./ops
@@ -179,3 +239,4 @@ volumes:
   qdrant_snapshots:
   object_data:
   ollama_models:
+  prometheus_data:

@@ -1,0 +1,9 @@
+apiVersion: 1
+providers:
+  - name: campusai
+    folder: CampusAI
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    options:
+      path: /var/lib/grafana/dashboards

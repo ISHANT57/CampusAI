@@ -19,11 +19,15 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
+
+from campusai_llm import telemetry as otel
 
 from app.core.config import get_settings
 from app.core.database import SessionLocal
-from app.core.run_queue import BYOK_INTERRUPTED, TRIAL, claim, local_keys, release_runs
+from app.core.run_queue import BYOK_INTERRUPTED, TRIAL, claim, local_keys, release_for_resume, release_runs
 from app.core.run_slots import run_slots
+from app.core.telemetry import run_finished
 from app.llm.manager import Mode, NoProviderAvailable, RunContext, resolve
 from app.models.run import RunStatus
 from app.repositories.run_repository import UNSCOPED, RunRepository
@@ -58,11 +62,18 @@ def execute_claimed(run_id: int, resolved) -> None:
     from app.tools import registry
 
     db = SessionLocal()
+    started = time.perf_counter()
+    span_cm = otel.span("agent.run", {"campusai.run.id": run_id})
+    span = span_cm.__enter__()
+    run = None
     try:
         repo = RunRepository(db, identity=UNSCOPED)
         run = repo.get(run_id)
         if run is None:
             return
+        otel.set_tenant(run.tenant_id)
+        otel.set_attributes(span, {"campusai.run.mode": run.mode, "campusai.tenant": str(run.tenant_id),
+                                   "campusai.run.resumed": run.attempts > 1 if run.attempts else None})
         if resolved is None:
             repo.finish(run, RunStatus.FAILED, error=(
                 BYOK_INTERRUPTED if run.mode != TRIAL
@@ -80,14 +91,43 @@ def execute_claimed(run_id: int, resolved) -> None:
         # execute_run does not raise for agent-level problems, so reaching here
         # means something structural. The run must not be left `running`
         # forever -- a status nobody can distinguish from "still thinking".
+        otel.mark_error(span, e)
         db.rollback()
         run = RunRepository(db, identity=UNSCOPED).get(run_id)
         if run and run.status not in {s.value for s in RunStatus.terminal()}:
-            RunRepository(db, identity=UNSCOPED).finish(
-                run, RunStatus.FAILED, error=f"Run crashed: {type(e).__name__}: {e}"
-            )
+            if _database_unavailable(e):
+                # No connection in time, or the database went away (M-36): the
+                # run did nothing wrong. Back on the queue to resume from its
+                # trace, bounded by run_max_attempts like any interruption.
+                release_for_resume(run)
+                db.commit()
+                logger.warning("run %s interrupted by the database (%s): %s", run_id, type(e).__name__,
+                               "requeued" if run.status == RunStatus.CREATED.value else "failed")
+            else:
+                RunRepository(db, identity=UNSCOPED).finish(
+                    run, RunStatus.FAILED, error=f"Run crashed: {type(e).__name__}: {e}"
+                )
     finally:
+        if run is not None:
+            try:
+                db.refresh(run)
+                otel.set_attributes(span, {"campusai.run.status": run.status})
+                run_finished(run.mode or "unknown", run.status, run.tenant_id, time.perf_counter() - started)
+            except Exception:  # noqa: BLE001 - telemetry never breaks a run
+                pass
+        span_cm.__exit__(None, None, None)
+        otel.tenant_var.set(None)
         db.close()
+
+
+def _database_unavailable(e: BaseException) -> bool:
+    """A pool timeout or a lost connection: the infrastructure failed, not
+    the run."""
+    from sqlalchemy.exc import DBAPIError, OperationalError
+    from sqlalchemy.exc import TimeoutError as PoolTimeout
+
+    return isinstance(e, PoolTimeout | OperationalError) or (
+        isinstance(e, DBAPIError) and bool(e.connection_invalidated))
 
 
 def claim_and_execute(run_id: int, resolved) -> None:
@@ -156,6 +196,13 @@ class Dispatcher:
                 resolved = resolution_for(run)
                 if (run.attempts or 0) > 1:
                     logger.warning("resuming run %s (attempt %s)", run_id, run.attempts)
+            except BaseException:
+                # Claiming failed (a database timeout under load, M-36): the
+                # slot was reserved but no run holds it. Kept, it would shrink
+                # capacity for the life of the process. A run claimed before
+                # the failure is not executing here, so the reaper resumes it.
+                run_slots.release()
+                raise
             finally:
                 db.close()
             run_slots.attach(run_id)

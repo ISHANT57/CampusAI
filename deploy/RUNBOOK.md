@@ -140,3 +140,63 @@ python -m campusai_llm.bench --provider ollama --model qwen2.5:3b --base-url htt
 - [ ] `ADMIN_PASSWORD` is removed from the env file after the first login: while set, every restart resets the admin's password to it.
 - [ ] Only 8000, 8001, 8080 and 8081 are published, and on staging only to 127.0.0.1.
 - [ ] Backups are copied off the machine.
+- [ ] The metrics port (9464) is not published. Jaeger, Prometheus and Grafana (`observability` profile) bind to 127.0.0.1 only, and Grafana is anonymous read-only: do not expose it.
+
+## 8. Observability (M-34)
+
+Every request is traced across services, and both apps export Prometheus metrics labelled by tenant.
+
+```sh
+# in deploy/.env:  OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318
+docker compose -f deploy/compose.yaml --profile observability up -d
+```
+
+- **Traces:** Jaeger at http://localhost:16686. One agent run is one trace:
+  - `agent.run`
+    - `llm.complete` (one per model call; attributes: provider, model, outcome, tokens, time to first token)
+    - `agent.tool <name>`
+      - Brain's `POST /api/v1/search` server span
+        - `brain.search`
+          - `brain.retrieve.<mode>`
+            - SQL
+  - Context crosses services as W3C `traceparent`. That header goes only to our own services (Brain REST and MCP), never to model vendors.
+  - Spans carry ids, counts and timings, never goal, query or answer text.
+  - Without `OTEL_EXPORTER_OTLP_ENDPOINT`, tracing is off and costs nothing.
+- **Metrics:** each app serves `/metrics` on `METRICS_PORT` (9464), a separate port that is not published. Prometheus (http://localhost:9090) scrapes both apps every 5 s.
+  - Main series:
+    - `campusai_http_requests_total` and `campusai_http_request_seconds` (route template, not raw path)
+    - `campusai_llm_calls_total`, `campusai_llm_seconds`, `campusai_llm_ttft_seconds`, `campusai_llm_tokens_total`
+    - `campusai_agent_runs_total`, `campusai_agent_run_seconds`, `campusai_agent_tool_calls_total`
+    - `campusai_agent_run_slots_in_use` / `_capacity`, `campusai_agent_runs_queued`, `campusai_agent_streams_open`
+    - `campusai_brain_searches_total`, `campusai_brain_answers_total`
+  - Tenant labels are bounded: the first 50 tenant ids seen, then `other`.
+- **Dashboard:** Grafana at http://localhost:3000 opens on "CampusAI overview".
+  - Panels: traffic, errors, latency, runs and queue, model calls and tokens, knowledge searches.
+  - Every panel can be filtered by tenant.
+- **Check it end to end:** `python deploy/scripts/check_telemetry.py --report deploy/drills/<date>-telemetry.md`, against the test stack below. It runs a goal, finds its trace in Jaeger and checks that the trace crosses into Brain. It also checks the tenant-labelled series in Prometheus, and that every dashboard query is valid PromQL.
+- **Keyless limitation:** Brain's own embedding and chat spans appear only when Brain has a model key. The keyless test stack searches in keyword mode.
+
+## 9. Test stack, failure experiments and load tests (M-35, M-36)
+
+A disposable, seeded copy of the platform (project `campusai-test`, ports 18100/18101):
+- The model is the scripted server `deploy/mockllm`, so no key is needed and the model's latency and faults are under your control.
+- Rate limits are off and trial quotas are raised. These settings are for testing only.
+
+```sh
+bash deploy/scripts/teststack.sh up --observability   # build, seed, start (adds Jaeger/Prometheus/Grafana)
+bash deploy/scripts/teststack.sh down                 # remove it, volumes included
+curl -X POST localhost:18434/_faults -d '{"latency_ms":2000,"error_rate":0.2}'   # change the model's behaviour
+```
+
+- **Failure experiments:** `python deploy/scripts/chaos.py --report deploy/drills/<date>-failure-experiments.md`.
+  - Seven experiments: database outage, Qdrant outage, 30% model errors, model hang past the timeout, SIGKILL of the agent mid-run, SSE drops with resume, and duplicate requests.
+  - Each states its hypothesis, injects a real fault, records what happened, and gives a verdict.
+  - The first run found three problems, all fixed:
+    - Runs were stuck `running` for 15 minutes after a crash or a database outage. Each process now renews its runs' leases every `LEASE_RENEW_SECONDS` (15), and a run is resumed elsewhere after `RUN_STALE_AFTER_SECONDS` (120) without renewal.
+    - A double-sent POST /runs started two runs. `Idempotency-Key` is now honoured, and the web app sends one per submission.
+- **Load tests:** `python deploy/loadtest/run.py --report deploy/loadtest/results/<date>.md`.
+  - k6 runs inside the stack's network at 10/25/50/100 VUs.
+  - Agent journeys start a goal and follow it to the end. Brain journeys run keyword searches.
+  - Each level records latency, errors and throughput, peak container CPU and memory, run slots and queue depth, plus the host's hardware.
+  - The scripted model makes these figures a measure of CampusAI itself, not of a provider.
+

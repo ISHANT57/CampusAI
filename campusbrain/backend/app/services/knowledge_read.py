@@ -6,6 +6,9 @@ Every function takes the org id from the caller's credential, never from
 user input.
 """
 
+import time
+
+from campusai_llm import telemetry as otel
 # pyrefly: ignore [missing-import]
 from sqlalchemy.orm import Session
 
@@ -29,12 +32,24 @@ class DocumentTooLarge(Exception):
     """The message names the fix (a page range)."""
 
 
+SEARCHES = otel.counter("campusai_brain_searches_total", "Searches through the API and MCP.", ("mode", "tenant"))
+SEARCH_LATENCY = otel.histogram("campusai_brain_search_duration_seconds", "Search duration.", ("mode",))
+
+
 def search(db: Session, org_id: int, query: str, top_k: int, mode: str) -> list[dict]:
-    if mode == "semantic":
-        return semantic_search(org_id, query, top_k, db=db)
-    if mode == "keyword":
-        return keyword_search(db, org_id, query, top_k)
-    return hybrid_search(db, org_id, query, top_k)
+    started = time.perf_counter()
+    with otel.span("brain.search", {"campusai.search.mode": mode, "campusai.search.top_k": top_k,
+                                    "campusai.tenant": str(org_id)}) as s:
+        if mode == "semantic":
+            hits = semantic_search(org_id, query, top_k, db=db)
+        elif mode == "keyword":
+            hits = keyword_search(db, org_id, query, top_k)
+        else:
+            hits = hybrid_search(db, org_id, query, top_k)
+        otel.set_attributes(s, {"campusai.search.hits": len(hits)})
+    SEARCHES.labels(mode, otel.tenant_label(org_id)).inc()
+    SEARCH_LATENCY.labels(mode).observe(time.perf_counter() - started)
+    return hits
 
 
 def list_documents(

@@ -5,6 +5,8 @@ from collections.abc import Iterator
 
 from sqlalchemy.orm import Session
 
+from campusai_llm import telemetry as otel
+
 from app.core import metrics
 from app.core.config import settings
 from app.core.observability import request_id_var
@@ -26,6 +28,10 @@ RELEVANCE_THRESHOLD = 0.35
 # the single form meant those answers surfaced NO sources at all — the sources
 # panel was empty under exactly the best-evidenced answers.
 CITATION_MARKER = re.compile(r"\[\s*(\d+(?:\s*,\s*\d+)*)\s*\]")
+
+
+ANSWERS = otel.counter("campusai_brain_answers_total", "Chat answers by outcome (answered, refused).",
+                       ("outcome", "tenant"))
 
 
 def keep_cited_sources(answer: str, hits: list[dict]) -> tuple[str, list[dict]]:
@@ -144,6 +150,7 @@ def _log_answer(
     keyword_hits = sum(1 for h in hits if h.get("semantic_score", 0.0) == 0.0)
 
     metrics.incr("rag.answers")
+    ANSWERS.labels("refused" if refused else "answered", otel.tenant_label(org_id)).inc()
     if refused:
         metrics.incr("rag.refused")
     if keyword_hits == 0:

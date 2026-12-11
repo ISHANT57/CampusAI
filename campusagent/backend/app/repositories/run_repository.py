@@ -75,6 +75,7 @@ class RunRepository:
         model: str | None = None,
         identity: str | None = None,
         client_ip_hash: str | None = None,
+        idempotency_key: str | None = None,
     ) -> Run:
         # Recording which provider and model served the run makes a trace
         # self-explanatory. Token counts and latency are otherwise
@@ -90,11 +91,17 @@ class RunRepository:
             model=model,
             identity=identity,
             client_ip_hash=client_ip_hash,
+            idempotency_key=idempotency_key,
         )
         self.db.add(run)
         self.db.commit()
         self.db.refresh(run)
         return run
+
+    def by_idempotency_key(self, identity: str, key: str) -> Run | None:
+        """The run this caller created with this Idempotency-Key (M-35)."""
+        return self.db.scalar(select(Run).where(
+            Run.tenant_id == self.tenant_id, Run.identity == identity, Run.idempotency_key == key))
 
     def session_turns(self, run: Run, *, limit: int) -> list[Run]:
         """The completed runs before `run` in its session, oldest first, the

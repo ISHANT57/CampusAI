@@ -21,6 +21,7 @@ import time
 from typing import Any, Literal
 
 import httpx
+from campusai_llm import telemetry as otel
 
 from app.core.config import get_settings
 from app.tools.knowledge import (
@@ -148,6 +149,7 @@ class McpKnowledgeClient(KnowledgeClient):
             headers["MCP-Protocol-Version"] = self._version
         if self._session_id:
             headers["Mcp-Session-Id"] = self._session_id
+        otel.inject_headers(headers)              # Brain continues the run's trace (M-34)
         return headers
 
     def _post_notification(self, method: str) -> None:

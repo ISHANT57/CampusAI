@@ -12,6 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text as sql_text
 
+from campusai_llm import telemetry
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
@@ -28,7 +29,7 @@ from app.core.upload_limit import UploadSizeLimitMiddleware
 from app.core import database, metrics
 from app.core.config import settings
 from app.core.dependencies import SearchPrincipal, require_metrics_access
-from app.core.observability import configure_logging, request_id_var, tenant_id_var, user_id_var
+from app.core.observability import close_caller_scope, configure_logging, current_caller, open_caller_scope, request_id_var
 from app.core.rate_limit import limiter
 from app.infrastructure import storage, vector_store
 from app.services import ingestion_queue
@@ -125,18 +126,21 @@ async def request_context(request: Request, call_next):
     # Reset per request: ContextVars set inside a dependency persist on the
     # task otherwise, so an anonymous request following an authenticated one
     # could inherit the previous caller's tenant/user in its log line.
-    tenant_token = tenant_id_var.set(None)
-    user_token = user_id_var.set(None)
+    caller_tokens = open_caller_scope()
     started = time.perf_counter()
+    status_code = 500
     try:
         response = await call_next(request)
+        status_code = response.status_code
         # Read BEFORE the resets below: whichever auth dependency ran during
         # call_next is what populated these.
-        tenant_id, user_id = tenant_id_var.get(), user_id_var.get()
+        tenant_id, user_id = current_caller()
     finally:
+        route = request.scope.get("route")
+        telemetry.observe_http(request.method, getattr(route, "path", None) or "unmatched", status_code,
+                               time.perf_counter() - started, current_caller()[0])
         request_id_var.reset(token)
-        tenant_id_var.reset(tenant_token)
-        user_id_var.reset(user_token)
+        close_caller_scope(caller_tokens)
     response.headers["X-Request-Id"] = rid
 
     # Security headers (Phase 9). Deliberately minimal and API-appropriate:
@@ -229,3 +233,14 @@ def metrics_endpoint(_principal: SearchPrincipal = Depends(require_metrics_acces
     from app.infrastructure.llm.provider import llm_report
 
     return {**metrics.snapshot(), "llm": llm_report()}
+
+
+# Traces and metrics (M-34). Exporters only when configured: OTLP from the
+# standard OTEL_* variables, Prometheus on METRICS_PORT (its own port; the
+# JSON /metrics above stays the admin view). Last, so the server span wraps
+# every middleware.
+_telemetry = telemetry.setup("campusbrain", metrics_port=settings.metrics_port)
+_telemetry["fastapi"] = telemetry.instrument_fastapi(app)
+_telemetry["sqlalchemy"] = telemetry.instrument_sqlalchemy(database.engine)
+if _telemetry["tracing"] or _telemetry["metrics_port"]:
+    logging.getLogger(__name__).info("telemetry: %s", _telemetry)

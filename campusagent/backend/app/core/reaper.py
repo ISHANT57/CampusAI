@@ -5,8 +5,11 @@ dyno. That is fine for the work, but it means a restart or crash leaves the run
 row in `running` forever, and `running` is indistinguishable from "still
 thinking". A user watching the trace waits for a step that will never arrive.
 
-The loop writes `heartbeat_at` on every step, so a run whose heartbeat has gone
-stale is dead by definition: the process that owned it is gone.
+The loop writes `heartbeat_at` on every step, and since M-35 each process also
+renews it every LEASE_RENEW_SECONDS for every run it is executing
+(renew_leases, from main.py's lifespan), however long the step takes. So a
+run whose heartbeat is older than RUN_STALE_AFTER_SECONDS is dead by
+definition: the process that owned it is gone.
 
 Reaped on startup, which is exactly when the interesting case has happened —
 the process that died is the one being replaced.
@@ -31,14 +34,30 @@ from app.models.run import Run, RunStatus
 
 logger = logging.getLogger(__name__)
 
-# Generous: longer than the slowest legitimate step. Project 1 cold-starts on
-# Render free and can take ~50s to answer, and a run may sit in one tool call
-# that long. Reaping a live run is worse than reaping a dead one late.
-STALE_AFTER_SECONDS = 15 * 60
+def renew_leases(db: Session, run_ids: set[int], owner: str | None = None) -> int:
+    """Refresh the heartbeat of the runs this process is executing (M-35).
+    Only rows still running under this process's lease: a run that was
+    cancelled, finished, or reaped and claimed elsewhere is not touched.
+    Returns how many were renewed."""
+    from sqlalchemy import update
+
+    from app.core.run_queue import WORKER_ID
+
+    if not run_ids:
+        return 0
+    result = db.execute(
+        update(Run)
+        .where(Run.id.in_(run_ids), Run.status == RunStatus.RUNNING.value,
+               Run.lease_owner == (owner or WORKER_ID))
+        .values(heartbeat_at=datetime.now(UTC))
+        .execution_options(synchronize_session=False)
+    )
+    db.commit()
+    return result.rowcount or 0
 
 
 def reap_stale_runs(
-    db: Session, stale_after: int = STALE_AFTER_SECONDS, exclude: set[int] | None = None,
+    db: Session, stale_after: int | None = None, exclude: set[int] | None = None,
 ) -> int:
     """Deal with runs whose owning process is gone. Returns how many.
 
@@ -52,6 +71,8 @@ def reap_stale_runs(
     from app.core.config import get_settings
     from app.core.run_queue import QUEUE_EXPIRED, TRIAL, local_keys, queued_since, release_for_resume
 
+    if stale_after is None:
+        stale_after = get_settings().run_stale_after_seconds
     cutoff = datetime.now(UTC) - timedelta(seconds=stale_after)
     running = {RunStatus.PLANNING.value, RunStatus.RUNNING.value}
     excluded = Run.id.not_in(exclude or set())

@@ -30,6 +30,7 @@ from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 
+from campusai_llm import telemetry
 from campusai_llm.base import (
     Completion,
     LLMError,
@@ -223,27 +224,40 @@ class ResilientProvider:
 
     def complete(self, messages: list[Message], tools: list[ToolSpec] | None = None,
                  temperature: float = 0.0) -> Completion:
-        attempt = 0
-        while True:
-            if self.breaker is not None and not self.breaker.allow():
-                raise CircuitOpen(f"{self.name} is failing repeatedly; not calling it for a short while",
-                                  provider=self.name, model=self.model)
-            attempt += 1
-            self.attempts = attempt
-            try:
-                completion = self.inner.complete(messages, tools=tools, temperature=temperature)
-            except LLMTransientError as e:
-                self._settle(ok=False, transient=True)
-                wait = self.retry.delay(attempt, e)
-                if wait is None:
+        call = telemetry.LLMCall(self.name, self.model, "complete")
+        error: BaseException | None = None
+        try:
+            attempt = 0
+            while True:
+                if self.breaker is not None and not self.breaker.allow():
+                    call.attempt("circuit_open")
+                    raise CircuitOpen(f"{self.name} is failing repeatedly; not calling it for a short while",
+                                      provider=self.name, model=self.model)
+                attempt += 1
+                self.attempts = attempt
+                try:
+                    completion = self.inner.complete(messages, tools=tools, temperature=temperature)
+                except LLMTransientError as e:
+                    call.attempt("transient", e)
+                    self._settle(ok=False, transient=True)
+                    wait = self.retry.delay(attempt, e)
+                    if wait is None:
+                        raise
+                    self.retry.sleep(wait)
+                    continue
+                except (LLMPermanentError, LLMParseError) as e:
+                    call.attempt("permanent", e)
+                    self._settle(ok=False, transient=False)
                     raise
-                self.retry.sleep(wait)
-                continue
-            except (LLMPermanentError, LLMParseError):
-                self._settle(ok=False, transient=False)
-                raise
-            self._settle(ok=True, transient=False, completion=completion)
-            return completion
+                call.attempt("ok")
+                call.usage(completion.usage.prompt_tokens, completion.usage.completion_tokens)
+                self._settle(ok=True, transient=False, completion=completion)
+                return completion
+        except BaseException as e:
+            error = e
+            raise
+        finally:
+            call.end(error)
 
     def stream(self, messages: list[Message], temperature: float = 0.0) -> Iterator[StreamChunk]:
         """Streaming, with the same breaker and meter. Retried only before the
@@ -252,33 +266,52 @@ class ResilientProvider:
         stream_fn = getattr(self.inner, "stream", None)
         if stream_fn is None:
             raise TypeError(f"{self.name} cannot stream")
-        attempt = 0
-        while True:
-            if self.breaker is not None and not self.breaker.allow():
-                raise CircuitOpen(f"{self.name} is failing repeatedly; not calling it for a short while",
-                                  provider=self.name, model=self.model)
-            attempt += 1
-            self.attempts = attempt
-            started = False
-            usage = None
-            try:
-                for chunk in stream_fn(messages, temperature=temperature):
-                    if chunk.usage is not None:
-                        usage = chunk.usage
-                    started = started or bool(chunk.text)
-                    yield chunk
-            except LLMTransientError as e:
-                self._settle(ok=False, transient=True)
-                wait = None if started else self.retry.delay(attempt, e)
-                if wait is None:
+        call = telemetry.LLMCall(self.name, self.model, "stream")
+        error: BaseException | None = None
+        try:
+            attempt = 0
+            while True:
+                if self.breaker is not None and not self.breaker.allow():
+                    call.attempt("circuit_open")
+                    raise CircuitOpen(f"{self.name} is failing repeatedly; not calling it for a short while",
+                                      provider=self.name, model=self.model)
+                attempt += 1
+                self.attempts = attempt
+                started = False
+                usage = None
+                try:
+                    for chunk in stream_fn(messages, temperature=temperature):
+                        if chunk.usage is not None:
+                            usage = chunk.usage
+                        if chunk.text:
+                            call.first_token()
+                        started = started or bool(chunk.text)
+                        yield chunk
+                except LLMTransientError as e:
+                    call.attempt("transient", e)
+                    self._settle(ok=False, transient=True)
+                    wait = None if started else self.retry.delay(attempt, e)
+                    if wait is None:
+                        raise
+                    self.retry.sleep(wait)
+                    continue
+                except (LLMPermanentError, LLMParseError) as e:
+                    call.attempt("permanent", e)
+                    self._settle(ok=False, transient=False)
                     raise
-                self.retry.sleep(wait)
-                continue
-            except (LLMPermanentError, LLMParseError):
-                self._settle(ok=False, transient=False)
-                raise
-            self._settle(ok=True, transient=False, completion=Completion(usage=usage) if usage else None)
-            return
+                call.attempt("ok")
+                if usage is not None:
+                    call.usage(usage.prompt_tokens, usage.completion_tokens)
+                self._settle(ok=True, transient=False, completion=Completion(usage=usage) if usage else None)
+                return
+        except GeneratorExit:
+            # The caller stopped reading (client disconnected): not an error.
+            raise
+        except BaseException as e:
+            error = e
+            raise
+        finally:
+            call.end(error)
 
     def _settle(self, *, ok: bool, transient: bool, completion: Completion | None = None) -> None:
         if self.breaker is not None:

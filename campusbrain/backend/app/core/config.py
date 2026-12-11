@@ -167,6 +167,19 @@ class Settings(BaseSettings):
     # DEBUG / INFO / WARNING. DEBUG is for short diagnostics only, e.g. the
     # TRUSTED_PROXY_HOPS check in DEPLOYMENT.md.
     log_level: str = Field(default="INFO", pattern=r"(?i)^(DEBUG|INFO|WARNING|ERROR)$")
+    # Prometheus metrics on their OWN port (M-34), never the API's: reachable
+    # inside the deployment's network, never published. 0 = off. Tracing is on
+    # when OTEL_EXPORTER_OTLP_ENDPOINT is set (campusai_llm.telemetry).
+    metrics_port: int = Field(default=0, ge=0, le=65535)
+
+    # Database pool (M-36). Sync endpoints run on a threadpool of 40, and the
+    # load test showed what happens when the pool is much smaller: at 100
+    # users requests queue for a connection until pool_timeout and fail. Size
+    # pool + overflow to the requests (and, in the agent, runs) expected at
+    # once, within what the database allows. Defaults are the pre-M-36 values.
+    db_pool_size: int = Field(default=5, ge=1, le=100)
+    db_max_overflow: int = Field(default=10, ge=0, le=200)
+    db_pool_timeout: float = Field(default=30.0, gt=0)
 
     # OCR for scanned PDF pages (PaddleOCR). Off by default: the production
     # image is built without it (Dockerfile WITH_OCR=false) because PaddlePaddle

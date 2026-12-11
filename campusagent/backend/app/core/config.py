@@ -99,6 +99,10 @@ class Settings(BaseSettings):
     # first search of the day fail every time. Paired with one retry in the
     # client, worst case is ~62s.
     knowledge_timeout: float = 30.0
+    # How knowledge_search asks CampusBrain to rank. hybrid needs Brain to
+    # embed the query (its embedding key); `keyword` works on a Brain without
+    # one, such as the keyless compose stack (M-37) and the M-35/M-36 runs.
+    knowledge_search_mode: Literal["hybrid", "keyword", "semantic"] = "hybrid"
 
     # -- Tools ---------------------------------------------------------------
     tavily_api_key: str = ""
@@ -158,6 +162,14 @@ class Settings(BaseSettings):
     max_streams_total: int = Field(default=100, ge=1)
     # The reaper also runs on this interval, not only at startup.
     reaper_interval_seconds: int = Field(default=300, ge=30)
+    # Leases (M-35). Each process renews the heartbeat of the runs it is
+    # executing every lease_renew_seconds, on its own task, however long the
+    # current step takes. A running run whose heartbeat is older than
+    # run_stale_after_seconds has lost its process (crash, OOM, SIGKILL) and
+    # is resumed elsewhere. Before M-35 the heartbeat moved only when a step
+    # finished, so this had to outlast the slowest step: 15 minutes stuck.
+    lease_renew_seconds: int = Field(default=15, ge=1)
+    run_stale_after_seconds: int = Field(default=120, ge=30)
     # Durable run queue (M-18). Runs beyond max_concurrent_runs wait in
     # Postgres instead of being refused; past this many waiting, new runs get
     # 503 busy. A run interrupted (deploy, crash) is resumed from its trace up
@@ -259,6 +271,21 @@ class Settings(BaseSettings):
     # Project 1 put its equivalent constant at the endpoint instead, which is
     # why it cannot serve a second institution without touching that endpoint.
     default_tenant_id: int = 1
+
+    # -- Telemetry (M-34) ---------------------------------------------------
+    # Prometheus metrics on their OWN port, never the API's: reachable inside
+    # the deployment's network, never published with the API. 0 = off.
+    # Tracing is on when OTEL_EXPORTER_OTLP_ENDPOINT is set (standard OTel
+    # variables; read by campusai_llm.telemetry, not here).
+    metrics_port: int = Field(default=0, ge=0, le=65535)
+
+    # Database pool (M-36). Sync endpoints run on a threadpool of 40, and the
+    # load test showed what happens when the pool is much smaller: at 100
+    # users requests queue for a connection until pool_timeout and fail. Size
+    # pool + overflow to the requests (and, in the agent, runs) expected at
+    # once, within what the database allows. Defaults are the pre-M-36 values.
+    db_pool_size: int = Field(default=5, ge=1, le=100)
+    db_max_overflow: int = Field(default=15, ge=0, le=200)
 
     # -- App -----------------------------------------------------------------
     cors_allowed_origins: str = "*"

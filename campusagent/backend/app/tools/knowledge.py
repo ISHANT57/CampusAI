@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 import httpx
+from campusai_llm import telemetry as otel
 from pydantic import BaseModel, Field
 
 from app.core.config import get_settings
@@ -167,7 +168,8 @@ class KnowledgeClient:
             try:
                 response = self._client.post(
                     f"{self.base_url}/api/v1/search",
-                    headers={"X-API-Key": self.api_key, "Content-Type": "application/json"},
+                    # traceparent (M-34): Brain continues this run's trace.
+                    headers=otel.inject_headers({"X-API-Key": self.api_key, "Content-Type": "application/json"}),
                     json=payload,
                 )
             except httpx.HTTPError as e:
@@ -248,7 +250,7 @@ class KnowledgeClient:
             try:
                 response = self._client.get(
                     f"{self.base_url}{path}",
-                    headers={"X-API-Key": self.api_key},
+                    headers=otel.inject_headers({"X-API-Key": self.api_key}),
                     params=params,
                 )
             except httpx.HTTPError as e:
@@ -352,7 +354,7 @@ class KnowledgeSearchArgs(BaseModel):
 )
 def knowledge_search(args: KnowledgeSearchArgs) -> ToolResult:
     try:
-        passages = get_client().search(args.query, top_k=args.top_k)
+        passages = get_client().search(args.query, top_k=args.top_k, mode=get_settings().knowledge_search_mode)
     except KnowledgeUnavailable as e:
         # `unavailable`, not `failure`. The distinction matters to the agent:
         # "the knowledge base is down" must not be reasoned about as "the

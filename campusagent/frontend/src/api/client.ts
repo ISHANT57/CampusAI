@@ -81,9 +81,13 @@ async function request<T>(path: string, init: RequestInit = {}, retried = false)
 }
 
 export const api = {
+  // One key per submission (M-35): if this request is repeated -- the
+  // identity retry above, a flaky network resending it -- the server returns
+  // the run the first copy created instead of starting a second one.
   createRun: (goal: string, byok?: ProviderConfig | null) =>
     request<CreateRunResponse>("/runs", {
       method: "POST",
+      headers: { "Idempotency-Key": crypto.randomUUID() },
       body: JSON.stringify({ goal, byok: byok ?? null }),
     }),
 

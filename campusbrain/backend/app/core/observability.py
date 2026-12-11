@@ -15,18 +15,60 @@ import contextvars
 import json
 import logging
 
+from campusai_llm import telemetry
+
 request_id_var: contextvars.ContextVar[str] = contextvars.ContextVar("request_id", default="-")
 
-# Same ambient-state argument as request_id: these are set once, by whichever
-# auth dependency resolved the caller, and read only by the http_request log
-# line in main.py. Threading them through every endpoint signature would
+# Same ambient-state argument as request_id: the caller is recorded once, by
+# whichever auth dependency resolved it, and read by the http_request log line
+# and the metrics (M-34). Threading it through every endpoint signature would
 # couple layers to values none of them use.
+#
+# A HOLDER in the ContextVar, not the ids themselves (M-34 fix). FastAPI runs
+# sync dependencies and sync endpoints in a thread pool, each on a COPY of
+# the request's context, so a ContextVar set in an auth dependency never
+# reached the middleware: the log line said tenant_id null for every
+# authenticated request. The middleware opens one holder per request; every
+# copy of the context shares that object, so filling it in is seen
+# everywhere.
 #
 # int | None rather than a sentinel: anonymous chat genuinely has no user
 # (ADR-008) and a service API key genuinely has no user row, so "absent" is
 # a real, meaningful value here -- not a missing one.
-tenant_id_var: contextvars.ContextVar[int | None] = contextvars.ContextVar("tenant_id", default=None)
-user_id_var: contextvars.ContextVar[int | None] = contextvars.ContextVar("user_id", default=None)
+
+
+class RequestCaller:
+    __slots__ = ("tenant_id", "user_id")
+
+    def __init__(self) -> None:
+        self.tenant_id: int | None = None
+        self.user_id: int | None = None
+
+
+caller_var: contextvars.ContextVar[RequestCaller | None] = contextvars.ContextVar("caller", default=None)
+
+
+def open_caller_scope() -> tuple[contextvars.Token, contextvars.Token]:
+    """A fresh, empty caller for this request (and the telemetry tenant).
+    Close with close_caller_scope(tokens)."""
+    return caller_var.set(RequestCaller()), telemetry.open_tenant_scope()
+
+
+def close_caller_scope(tokens: tuple[contextvars.Token, contextvars.Token]) -> None:
+    caller_var.reset(tokens[0])
+    telemetry.tenant_var.reset(tokens[1])
+
+
+def set_caller(*, tenant_id: int | None, user_id: int | None = None) -> None:
+    caller = caller_var.get()
+    if caller is not None:
+        caller.tenant_id, caller.user_id = tenant_id, user_id
+    telemetry.set_tenant(tenant_id)
+
+
+def current_caller() -> tuple[int | None, int | None]:
+    caller = caller_var.get()
+    return (caller.tenant_id, caller.user_id) if caller is not None else (None, None)
 
 
 class RequestIdFilter(logging.Filter):

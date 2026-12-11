@@ -82,6 +82,10 @@ class Run(Base):
     # Keyed hash of the caller's IP (identity.hash_ip), for the per-IP trial
     # quota (M-03). Never the raw address.
     client_ip_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # The client's Idempotency-Key for the request that created the run
+    # (M-35). Unique per tenant and identity: a retried or double-sent
+    # request gets the run the first one created instead of a second run.
+    idempotency_key: Mapped[str | None] = mapped_column(String(128), nullable=True)
 
     # Stored as a plain string rather than a Postgres ENUM. Adding a status to
     # a native enum needs ALTER TYPE, which does not run inside a transaction
@@ -139,6 +143,8 @@ class Run(Base):
         Index("ix_runs_identity_created", "identity", "created_at"),
         Index("ix_runs_ip_created", "client_ip_hash", "created_at"),
         Index("ix_runs_mode_created", "mode", "created_at"),
+        # NULLs never collide, so runs created without a key are unaffected.
+        Index("uq_runs_idempotency", "tenant_id", "identity", "idempotency_key", unique=True),
     )
 
     def __repr__(self) -> str:

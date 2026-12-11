@@ -52,6 +52,14 @@ rich==13.9.2
 
 # --- Ops ---------------------------------------------------------------------
 structlog==24.4.0
+# Traces and metrics (M-34). Off unless configured: OTEL_EXPORTER_OTLP_ENDPOINT
+# for traces, METRICS_PORT for Prometheus (app/core/telemetry.py).
+opentelemetry-api==1.28.2
+opentelemetry-sdk==1.28.2
+opentelemetry-exporter-otlp-proto-http==1.28.2
+opentelemetry-instrumentation-fastapi==0.49b2
+opentelemetry-instrumentation-sqlalchemy==0.49b2
+prometheus-client==0.21.0
 slowapi==0.1.9
 
 # --- Dev ---------------------------------------------------------------------

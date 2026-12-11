@@ -16,7 +16,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.10"]
+# Telemetry (M-34) works without these; with them, model calls become spans
+# and metrics. The API only: exporters are the application's choice.
+telemetry = ["opentelemetry-api>=1.27,<2", "prometheus-client>=0.20,<1"]
+dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.10",
+       "opentelemetry-api>=1.27,<2", "opentelemetry-sdk>=1.27,<2", "prometheus-client>=0.20,<1"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

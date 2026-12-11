@@ -16,7 +16,7 @@ hold on the simplest possible response, not just authenticated ones.
 # pyrefly: ignore [missing-import]
 from fastapi.testclient import TestClient
 
-from app.core.observability import tenant_id_var, user_id_var
+from app.core.observability import RequestCaller, caller_var
 from app.main import app
 
 client = TestClient(app)
@@ -51,8 +51,9 @@ def test_anonymous_request_logs_no_tenant_or_user(monkeypatch):
 
     # Simulate identity left behind on this task by a prior authenticated
     # request, which is exactly what would leak without the reset.
-    tenant_id_var.set(999)
-    user_id_var.set(888)
+    leftover = RequestCaller()
+    leftover.tenant_id, leftover.user_id = 999, 888
+    caller_var.set(leftover)
 
     client.get("/health")
 

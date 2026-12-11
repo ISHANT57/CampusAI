@@ -24,6 +24,8 @@ from app.core.logging import configure_logging
 from app.core.rate_limit import limiter
 from app.core.request_id import RequestIDMiddleware
 from app.core.security_headers import SecurityHeadersMiddleware
+from app.core.telemetry import HTTPMetricsMiddleware
+from app.core.telemetry import setup as setup_telemetry
 
 settings = get_settings()
 configure_logging(settings.log_level)
@@ -57,10 +59,12 @@ async def lifespan(app: FastAPI):
         dispatcher.start()
 
     reaper = asyncio.create_task(_periodic_reaper())
+    renewer = asyncio.create_task(_lease_renewer())
     try:
         yield
     finally:
         reaper.cancel()
+        renewer.cancel()
         await _interrupt_active_runs()
 
 
@@ -98,6 +102,33 @@ async def _periodic_reaper() -> None:
                                reaped, len(unstarted))
         except Exception as e:  # noqa: BLE001 - housekeeping must not crash the app
             logger.error("periodic reaper failed: %s", e)
+
+
+async def _lease_renewer() -> None:
+    """Keep this process's leases alive (M-35): the heartbeat of every run it
+    is executing is renewed on an interval, independent of how long the
+    current step takes. A process that dies stops renewing, and its runs are
+    reaped run_stale_after_seconds later instead of after the 15 minutes a
+    step-only heartbeat needed."""
+    from starlette.concurrency import run_in_threadpool
+
+    from app.core.database import SessionLocal
+    from app.core.reaper import renew_leases
+    from app.core.run_slots import run_slots
+
+    def renew() -> int:
+        db = SessionLocal()
+        try:
+            return renew_leases(db, run_slots.active_ids())
+        finally:
+            db.close()
+
+    while True:
+        await asyncio.sleep(settings.lease_renew_seconds)
+        try:
+            await run_in_threadpool(renew)
+        except Exception as e:  # noqa: BLE001 - a database blip must not end the renewer
+            logger.error("lease renewal failed: %s", e)
 
 
 async def _interrupt_active_runs() -> None:
@@ -162,6 +193,7 @@ if _wildcard and settings.cors_origins != ["*"]:
 # stays last here to wrap everything below it, including error responses from
 # security-headers/request-id and from routes themselves — a response missing
 # CORS headers is invisible to the browser regardless of its status code.
+app.add_middleware(HTTPMetricsMiddleware)
 app.add_middleware(RequestIDMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(
@@ -172,7 +204,12 @@ app.add_middleware(
     # rather than a CORS error, because the cookie is simply never sent.
     allow_origin_regex=settings.cors_allowed_origin_regex or None,
     allow_methods=["GET", "POST", "OPTIONS"],
-    allow_headers=["Content-Type", "Last-Event-ID", "X-Identity", "X-Request-ID"],
-    expose_headers=["X-Request-ID"],
+    allow_headers=["Content-Type", "Idempotency-Key", "Last-Event-ID", "X-Identity", "X-Request-ID"],
+    expose_headers=["Idempotent-Replayed", "X-Request-ID"],
     allow_credentials=not _wildcard,
 )
+
+
+# Traces and metrics (M-34): exporters only when configured, see
+# app/core/telemetry.py. After the middleware, so the server span wraps it all.
+setup_telemetry(app)

@@ -14,14 +14,29 @@ budget says so or a terminal tool is called.
 
 from __future__ import annotations
 
+import contextvars
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FuturesTimeout
 
-from pydantic import ValidationError
+from campusai_llm import telemetry as otel
+from pydantic import BaseModel, ValidationError
 
+from app.core.telemetry import tool_finished
 from app.tools.base import Tool, ToolResult
 from app.tools.registry import ToolRegistry
+
+
+def _traced(tool: Tool, args: BaseModel) -> object:
+    """Run one tool call inside an `agent.tool` span, with its metrics.
+    Arguments are not recorded: a search query can carry personal data."""
+    started = time.perf_counter()
+    with otel.span(f"agent.tool {tool.name}", {"campusai.tool.name": tool.name}) as s:
+        result = tool.fn(args)
+        if isinstance(result, ToolResult):
+            otel.set_attributes(s, {"campusai.tool.ok": result.ok, "campusai.tool.unavailable": result.unavailable})
+            tool_finished(tool.name, result.ok, result.unavailable, time.perf_counter() - started)
+        return result
 
 
 class ToolExecutor:
@@ -94,7 +109,11 @@ class ToolExecutor:
                 pending[cache_key][4].append(i)       # same call twice in one batch
                 continue
             key = cache_key if tool.idempotent else (name, f"{cache_key[1]}#{i}")
-            pending[key] = (tool, args, time.perf_counter(), self._pool.submit(tool.fn, args), [i])
+            # The caller's context goes with the call (M-34): the run's span
+            # (so a Brain request nests under it) and its tenant label.
+            # Threads in a pool do not inherit contextvars on their own.
+            submitted = self._pool.submit(contextvars.copy_context().run, _traced, tool, args)
+            pending[key] = (tool, args, time.perf_counter(), submitted, [i])
 
         for key, (tool, _args, started, future, indexes) in pending.items():
             result = self._collect(tool, future, started)

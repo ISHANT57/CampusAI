@@ -262,3 +262,21 @@ def test_whoami_does_not_call_brain_for_a_legacy_key():
         raise AssertionError("no request expected")
 
     assert _client_with(handler).whoami() is None
+
+
+def test_search_mode_comes_from_the_deployment(monkeypatch):
+    """KNOWLEDGE_SEARCH_MODE=keyword: a Brain without an embedding key."""
+    from app.core.config import get_settings
+    from app.tools import knowledge as kn
+
+    sent = {}
+
+    class Client:
+        def search(self, query, top_k=5, mode="hybrid"):
+            sent["mode"] = mode
+            return []
+
+    monkeypatch.setattr(kn, "get_client", lambda: Client())
+    monkeypatch.setattr(get_settings(), "knowledge_search_mode", "keyword")
+    kn.knowledge_search(kn.KnowledgeSearchArgs(query="hostel curfew"))
+    assert sent["mode"] == "keyword"
