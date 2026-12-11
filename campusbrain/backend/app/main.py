@@ -21,11 +21,12 @@ from app.api.v1.chat import router as chat_router
 from app.api.v1.documents import router as documents_router
 from app.api.v1.evaluation import router as evaluation_router
 from app.api.v1.search import router as search_router
+from app.api.v1.service_keys import router as service_keys_router
 from app.api.v1.usage import router as usage_router
 from app.core.upload_limit import UploadSizeLimitMiddleware
 from app.core import database, metrics
 from app.core.config import settings
-from app.core.dependencies import SearchPrincipal, require_search_access
+from app.core.dependencies import SearchPrincipal, require_metrics_access
 from app.core.observability import configure_logging, request_id_var, tenant_id_var, user_id_var
 from app.core.rate_limit import limiter
 from app.infrastructure import storage, vector_store
@@ -62,6 +63,7 @@ app.include_router(chat_router, prefix="/api/v1")
 app.include_router(audit_router, prefix="/api/v1")
 app.include_router(usage_router, prefix="/api/v1")
 app.include_router(evaluation_router, prefix="/api/v1")
+app.include_router(service_keys_router, prefix="/api/v1")
 
 
 @app.middleware("http")
@@ -217,7 +219,7 @@ def readiness() -> JSONResponse:
 
 
 @app.get("/metrics")
-def metrics_endpoint(_principal: SearchPrincipal = Depends(require_search_access)) -> dict:
+def metrics_endpoint(_principal: SearchPrincipal = Depends(require_metrics_access)) -> dict:
     # Admin-only: query volume, latency and refusal rate per tenant are
     # operational detail, not something to expose publicly.
     return metrics.snapshot()

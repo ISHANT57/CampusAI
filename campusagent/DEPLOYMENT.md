@@ -69,7 +69,7 @@ dependencies by hand.
 DATABASE_URL=postgresql+psycopg://...   # scheme is +psycopg, NOT +psycopg2
 APP_SECRET=                             # secrets.token_urlsafe(32)
 KNOWLEDGE_BASE_URL=https://campusbrain.onrender.com
-KNOWLEDGE_BASE_API_KEY=                 # must equal P1's SERVICE_API_KEY
+KNOWLEDGE_BASE_API_KEY=                 # per-org CampusBrain key (cbk_...), see M-24; legacy: P1's SERVICE_API_KEY
 
 # --- CORS ---------------------------------------------------------------------
 # Set these BEFORE the frontend exists. Vercel URLs are derived from the

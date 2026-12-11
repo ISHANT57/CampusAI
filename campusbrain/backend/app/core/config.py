@@ -50,9 +50,11 @@ class Settings(BaseSettings):
     # completely unaffected. Generate with: python -c "import secrets;
     # print(secrets.token_urlsafe(32))"
     service_api_key: str = ""
-    # Which organization a service key resolves to. Single-institution deploys
-    # keep the default; this is the seam where a real key->org mapping goes if
-    # more than one ever needs machine access.
+    # Which organization the global key resolves to.
+    #
+    # DEPRECATED (M-24): use per-org keys instead (POST /api/v1/service-keys,
+    # or scripts/create_service_key.py). Each belongs to one org, has scopes
+    # and can be revoked. This global key keeps working until it is unset.
     service_api_key_org_id: int = 1
 
     # Object storage — Supabase Storage's S3-compatible API in every

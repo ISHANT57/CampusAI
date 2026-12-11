@@ -219,3 +219,45 @@ def test_description_states_what_it_returns():
     d = registry.get("knowledge_search").description
     assert "fragments" in d.lower()
     assert "FIRST" not in d
+
+
+# --- M-24: per-org scoped keys ---------------------------------------------------
+
+def _keyed_client(handler, key="cbk_1a2b3c4d_" + "s" * 43) -> KnowledgeClient:
+    c = KnowledgeClient(base_url="https://p1.test", api_key=key, timeout=5)
+    c._client = httpx.Client(transport=httpx.MockTransport(handler))
+    return c
+
+
+def test_a_missing_scope_is_reported_with_brains_own_reason():
+    c = _client_with(lambda r: httpx.Response(
+        403, json={"detail": "This service key does not have the 'documents:read' scope"}))
+    with pytest.raises(KnowledgeUnavailable, match="documents:read"):
+        c.list_documents()
+
+
+def test_a_revoked_key_says_so_and_points_at_check_kb():
+    c = _client_with(lambda r: httpx.Response(401, json={"detail": "Invalid API key"}))
+    with pytest.raises(KnowledgeUnavailable, match="unknown or revoked.*check-kb"):
+        c.search("x")
+
+
+def test_whoami_reports_the_keys_org_and_missing_scopes():
+    seen = {}
+
+    def handler(request):
+        seen["path"], seen["key"] = request.url.path, request.headers["X-API-Key"]
+        return httpx.Response(200, json={"org_id": 7, "org_slug": "sitare", "name": "campusagent",
+                                         "prefix": "1a2b3c4d", "scopes": ["search"]})
+
+    identity = _keyed_client(handler).whoami()
+    assert seen["path"] == "/api/v1/service-keys/me" and seen["key"].startswith("cbk_")
+    assert (identity.org_slug, identity.scopes) == ("sitare", ("search",))
+    assert identity.missing() == ["documents:read"]
+
+
+def test_whoami_does_not_call_brain_for_a_legacy_key():
+    def handler(request):
+        raise AssertionError("no request expected")
+
+    assert _client_with(handler).whoami() is None

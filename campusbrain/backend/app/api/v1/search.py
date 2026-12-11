@@ -4,7 +4,8 @@ from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.dependencies import SearchPrincipal, require_search_access
+from app.core.dependencies import SearchPrincipal, require_access
+from app.core.service_keys import SEARCH
 from app.core.rate_limit import limiter
 from app.schemas.search import SearchRequest, SearchResponse
 from app.services import audit_service
@@ -32,7 +33,7 @@ router = APIRouter(prefix="/search", tags=["search"])
 def search(
     request: Request,
     payload: SearchRequest,
-    principal: SearchPrincipal = Depends(require_search_access),
+    principal: SearchPrincipal = Depends(require_access(SEARCH)),
     db: Session = Depends(get_db),
 ):
     # org_id still comes from the credential, never the request body — a
@@ -57,7 +58,8 @@ def search(
         user_id=principal.user_id,
         action="search.query",
         resource_type="search",
-        detail={"mode": payload.mode, "query": payload.query[:200], "hit_count": len(hits)},
+        detail={"mode": payload.mode, "query": payload.query[:200], "hit_count": len(hits),
+                "service_key_id": principal.service_key_id},
     )
     db.commit()
 

@@ -14,7 +14,8 @@ from fastapi import (
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.dependencies import SearchPrincipal, require_role, require_search_access
+from app.core.dependencies import SearchPrincipal, require_access, require_role
+from app.core.service_keys import DOCUMENTS_READ
 from app.core.rate_limit import limiter
 from app.core.upload_policy import MAX_UPLOAD_SIZE_BYTES
 from app.infrastructure import storage
@@ -96,7 +97,7 @@ def list_documents(
     collection_id: int | None = Query(default=None),
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
-    principal: SearchPrincipal = Depends(require_search_access),
+    principal: SearchPrincipal = Depends(require_access(DOCUMENTS_READ)),
     db: Session = Depends(get_db),
 ):
     """List the documents in this organization's knowledge base.
@@ -124,7 +125,7 @@ def list_documents(
 @router.get("/{document_id}", response_model=DocumentRead)
 def get_document(
     document_id: int,
-    principal: SearchPrincipal = Depends(require_search_access),
+    principal: SearchPrincipal = Depends(require_access(DOCUMENTS_READ)),
     db: Session = Depends(get_db),
 ):
     document = DocumentRepository(db, principal.org_id).get(document_id)
@@ -240,7 +241,7 @@ def get_document_text(
     document_id: int,
     page_from: int | None = Query(default=None, ge=1),
     page_to: int | None = Query(default=None, ge=1),
-    principal: SearchPrincipal = Depends(require_search_access),
+    principal: SearchPrincipal = Depends(require_access(DOCUMENTS_READ)),
     db: Session = Depends(get_db),
 ):
     """Return a document's full text, page by page.

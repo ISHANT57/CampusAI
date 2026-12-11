@@ -9,3 +9,4 @@ from app.models.audit_log import AuditLog  # noqa: F401
 from app.models.ingestion_job import IngestionJob  # noqa: F401
 from app.models.usage_log import UsageLog  # noqa: F401
 from app.models.eval_trace import EvalTrace  # noqa: F401
+from app.models.service_key import ServiceKey  # noqa: F401

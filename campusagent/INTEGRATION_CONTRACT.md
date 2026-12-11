@@ -88,6 +88,16 @@ def require_search_access(
 New settings: `SERVICE_API_KEY` (unset = feature off), `SERVICE_API_KEY_ORG_ID`
 (default 1).
 
+> **Superseded by M-24 (per-org scoped keys).** The global key above still
+> works but is deprecated. CampusBrain now issues keys per organization
+> (`POST /api/v1/service-keys`, admin only; `scripts/create_service_key.py`),
+> stored hashed, revocable, each with scopes: `search` (`POST /search`) and
+> `documents:read` (`GET /documents`, `/documents/{id}`, `/documents/{id}/text`).
+> Format `cbk_<prefix>_<secret>`, sent in the same `X-API-Key` header.
+> `GET /api/v1/service-keys/me` tells the holder its org and scopes; the agent's
+> `python cli.py check-kb` uses it. The M-06 rule is unchanged: a service key
+> reads only an org whose chat is public. Searches are audited with the key id.
+
 **Security notes.**
 - Constant-time comparison (`secrets.compare_digest`), not `==`.
 - Grants **read on `/search` only**. Not documents, not auth, not upload.

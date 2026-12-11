@@ -1,5 +1,6 @@
+import logging
 import secrets
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 # pyrefly: ignore [missing-import]
 from fastapi import Depends, Header, HTTPException, status
@@ -8,12 +9,15 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 # pyrefly: ignore [missing-import]
 from sqlalchemy.orm import Session
 
+from app.core import service_keys
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.observability import tenant_id_var, user_id_var
 from app.core.security import InvalidTokenError, decode_access_token
 from app.models.organization import Organization
 from app.models.user import User, UserRole
+
+logger = logging.getLogger(__name__)
 
 _bearer_scheme = HTTPBearer(auto_error=False)
 bearer_scheme = _bearer_scheme  # public name for routers that need optional auth
@@ -78,12 +82,81 @@ class SearchPrincipal:
 
     org_id: int
     user_id: int | None
+    # M-24: which per-org key made the call (None for a user or the legacy
+    # global key), and what it may do. An admin JWT may do everything.
+    service_key_id: int | None = None
+    scopes: tuple[str, ...] = field(default=service_keys.SCOPES)
+
+
+def require_access(scope: str):
+    """Dependency: an admin JWT, or a service key granted `scope` (M-24)."""
+    if scope not in service_keys.SCOPES:
+        raise ValueError(f"unknown scope {scope!r}")
+
+    def dependency(
+        x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+        credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
+        db: Session = Depends(get_db),
+    ) -> SearchPrincipal:
+        return require_search_access(x_api_key=x_api_key, credentials=credentials, db=db, scope=scope)
+
+    return dependency
+
+
+def require_metrics_access(
+    x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
+    db: Session = Depends(get_db),
+) -> SearchPrincipal:
+    """/metrics: an admin JWT or the legacy global key, as before M-24.
+
+    Never a per-org key: the snapshot holds every tenant's counters, and a
+    key that belongs to one org must not read the others'. (Written out
+    rather than Depends(require_search_access), which would expose that
+    function's `scope` parameter as a query string the caller controls.)"""
+    if service_keys.looks_like_service_key(x_api_key):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail="Per-organization service keys cannot read platform metrics")
+    return require_search_access(x_api_key=x_api_key, credentials=credentials, db=db, scope=None)
+
+
+def _public_or_403(db: Session, org_id: int) -> None:
+    # M-06: a service key is used by the agent on behalf of ANONYMOUS end
+    # users. It can therefore only be a public-surface credential: it reads an
+    # org's corpus only if that org has chosen to be publicly answerable.
+    # Without this, making an org private would close /chat but leave the same
+    # documents readable through the agent. Enforced here, not in the agent,
+    # so no caller can opt out of it. Applies to per-org keys (M-24) too.
+    org = db.get(Organization, org_id)
+    if org is None or org.chat_visibility != CHAT_PUBLIC:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="A service API key can only read organizations whose chat is public",
+        )
+
+
+def _org_key_principal(db: Session, raw: str, scope: str | None) -> SearchPrincipal:
+    key = service_keys.verify(db, raw)
+    if key is None:
+        # Unknown, malformed or revoked: one answer for all three, so the
+        # response does not tell a caller which keys once existed.
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid API key")
+    if scope is not None and scope not in key.scope_list:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"This service key does not have the '{scope}' scope",
+        )
+    _public_or_403(db, key.org_id)
+    tenant_id_var.set(key.org_id)
+    return SearchPrincipal(org_id=key.org_id, user_id=None, service_key_id=key.id,
+                           scopes=tuple(key.scope_list))
 
 
 def require_search_access(
     x_api_key: str | None = Header(default=None, alias="X-API-Key"),
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
     db: Session = Depends(get_db),
+    scope: str | None = service_keys.SEARCH,
 ) -> SearchPrincipal:
     """Return who is permitted to search. Accepts EITHER credential.
 
@@ -104,25 +177,20 @@ def require_search_access(
     Order matters: the API key is checked first so a machine caller never
     touches the users table.
     """
+    if service_keys.looks_like_service_key(x_api_key):
+        # A per-org key (M-24), checked before the legacy global key.
+        return _org_key_principal(db, x_api_key or "", scope)
+
     if x_api_key and settings.service_api_key:
         # Constant-time. A plain `==` leaks key material through timing —
         # comparison stops at the first differing byte, so response latency
         # correlates with how many leading characters are correct.
         if secrets.compare_digest(x_api_key, settings.service_api_key):
+            # Legacy global key (deprecated by M-24): one org, every read
+            # scope. Kept so existing deploys keep working while they move
+            # to per-org keys; unset SERVICE_API_KEY to turn it off.
             org_id = settings.service_api_key_org_id
-            # M-06: the service key is used by the agent on behalf of
-            # ANONYMOUS end users. It can therefore only be a public-surface
-            # credential: it reads an org's corpus only if that org has chosen
-            # to be publicly answerable. Without this, making an org private
-            # would close /chat but leave the same documents readable through
-            # the agent. Enforced here, not in the agent, so no caller can
-            # opt out of it.
-            org = db.get(Organization, org_id)
-            if org is None or org.chat_visibility != CHAT_PUBLIC:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="The service API key can only read organizations whose chat is public",
-                )
+            _public_or_403(db, org_id)
             tenant_id_var.set(org_id)  # user_id stays None: a machine caller has no user row
             return SearchPrincipal(org_id=org_id, user_id=None)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid API key")

@@ -306,6 +306,31 @@ def cmd_eval_record(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_check_kb(args: argparse.Namespace) -> int:
+    """M-24: which CampusBrain org and scopes KNOWLEDGE_BASE_API_KEY has."""
+    from app.tools.knowledge import KnowledgeUnavailable, get_client
+
+    client = get_client()
+    try:
+        identity = client.whoami()
+    except KnowledgeUnavailable as e:
+        console.print(f"[red]{e}[/red]")
+        return 1
+    if identity is None:
+        console.print("[yellow]KNOWLEDGE_BASE_API_KEY is the legacy global key (deprecated).[/yellow] "
+                      "Ask a CampusBrain admin for a per-org key: POST /api/v1/service-keys, "
+                      "or scripts/create_service_key.py.")
+        return 0
+    console.print(f"org      {identity.org_slug} (id {identity.org_id})")
+    console.print(f"key      {identity.name} (cbk_{identity.prefix}_…)")
+    console.print(f"scopes   {', '.join(identity.scopes) or 'none'}")
+    if missing := identity.missing():
+        console.print(f"[yellow]missing  {', '.join(missing)}: the knowledge tools that need it will fail.[/yellow]")
+        return 1
+    console.print("[green]ok[/green]")
+    return 0
+
+
 def cmd_compare_langgraph(args: argparse.Namespace) -> int:
     """M-22: the hand-written loop against the LangGraph graph, offline."""
     import json
@@ -384,6 +409,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_record.add_argument("--api-key", default=None)
     p_record.add_argument("--base-url", default=None)
     p_record.set_defaults(func=cmd_eval_record)
+
+    p_kb = sub.add_parser("check-kb", help="M-24: show the CampusBrain org and scopes of our key.")
+    p_kb.set_defaults(func=cmd_check_kb)
 
     p_cmp = sub.add_parser("compare-langgraph", help="M-22: loop vs LangGraph on the same goals and faults.")
     p_cmp.add_argument("--repeats", type=int, default=5, help="Timing repetitions per goal.")

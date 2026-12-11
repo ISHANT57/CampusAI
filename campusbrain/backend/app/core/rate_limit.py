@@ -6,6 +6,7 @@ from fastapi import Request
 # pyrefly: ignore [missing-import]
 from slowapi import Limiter
 
+from app.core import service_keys
 from app.core.client_ip import client_ip
 from app.core.config import settings
 from app.core.security import InvalidTokenError, decode_access_token
@@ -30,7 +31,13 @@ def rate_limit_key(request: Request) -> str:
     # An absent or wrong key falls through to the IP bucket below, which is the
     # correct default for an unauthenticated caller.
     api_key = request.headers.get("X-API-Key")
-    if api_key and settings.service_api_key and secrets.compare_digest(api_key, settings.service_api_key):
+    if service_keys.looks_like_service_key(api_key):
+        # M-24: one bucket per per-org key, after verifying it (same reason
+        # as above: an unverified key would mint a bucket per request).
+        key_id = _verified_key_id(api_key or "")
+        if key_id is not None:
+            return f"service-key:{key_id}"
+    elif api_key and settings.service_api_key and secrets.compare_digest(api_key, settings.service_api_key):
         return f"service:{hashlib.sha256(api_key.encode()).hexdigest()[:16]}"
 
     auth = request.headers.get("Authorization", "")
@@ -41,6 +48,21 @@ def rate_limit_key(request: Request) -> str:
         except InvalidTokenError:
             pass
     return f"ip:{client_ip(request)}"
+
+
+def _verified_key_id(raw: str) -> int | None:
+    from app.core.database import SessionLocal
+
+    db = SessionLocal()
+    try:
+        key = service_keys.verify(db, raw, touch=False)
+        return key.id if key is not None else None
+    except Exception:
+        # The limiter must not turn a database hiccup into a 500 on every
+        # route; the endpoint's own auth check will refuse the request.
+        return None
+    finally:
+        db.close()
 
 
 # No storage_uri: slowapi defaults to in-memory counters. That's correct here

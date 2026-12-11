@@ -22,6 +22,7 @@ not change.
 from __future__ import annotations
 
 import time
+from dataclasses import dataclass
 from typing import Any, Literal
 
 import httpx
@@ -99,6 +100,43 @@ class KnowledgeUnavailable(Exception):
     when the corpus was never actually consulted."""
 
 
+def _credential_error(response: httpx.Response) -> str:
+    """401/403 from CampusBrain, as a message an operator can act on.
+
+    Since M-24 a 403 has more than one cause (the key lacks a scope, or its
+    organization's chat is not public), and Brain's own detail names which,
+    so it is passed on rather than replaced with a guess."""
+    if response.status_code == 401:
+        return ("Knowledge service rejected our key (401): it is unknown or revoked. "
+                "KNOWLEDGE_BASE_API_KEY must be a CampusBrain service key (cbk_...); "
+                "check it with `python cli.py check-kb`.")
+    try:
+        detail = str(response.json().get("detail", ""))[:200]
+    except ValueError:
+        detail = response.text[:200]
+    return f"Knowledge service refused this request (403): {detail or 'forbidden'}."
+
+
+@dataclass(frozen=True)
+class KeyIdentity:
+    """What our CampusBrain key resolves to (M-24)."""
+
+    org_id: int
+    org_slug: str
+    name: str
+    prefix: str
+    scopes: tuple[str, ...]
+
+    def missing(self) -> list[str]:
+        """Scopes the agent's knowledge tools use that this key lacks."""
+        return [s for s in TOOL_SCOPES if s not in self.scopes]
+
+
+# The scopes the knowledge tools need: knowledge_search -> search,
+# knowledge_list_documents / knowledge_read_document -> documents:read.
+TOOL_SCOPES = ("search", "documents:read")
+
+
 class KnowledgeClient:
     def __init__(self, base_url: str | None = None, api_key: str | None = None, timeout: float | None = None):
         s = get_settings()
@@ -146,10 +184,7 @@ class KnowledgeClient:
             # agent cannot solve by rephrasing. Fail immediately and loudly
             # rather than burning a retry and then reporting a vague timeout.
             if response.status_code in (401, 403):
-                raise KnowledgeUnavailable(
-                    f"Knowledge service rejected our credential ({response.status_code}). "
-                    "Check KNOWLEDGE_BASE_API_KEY matches Project 1's SERVICE_API_KEY."
-                )
+                raise KnowledgeUnavailable(_credential_error(response))
             if response.status_code < 500 and response.status_code != 429:
                 raise KnowledgeUnavailable(
                     f"Knowledge service returned {response.status_code}: {response.text[:200]}"
@@ -160,6 +195,18 @@ class KnowledgeClient:
                 time.sleep(2)
 
         raise KnowledgeUnavailable(f"Knowledge service failing ({last_error})")
+
+    def whoami(self) -> KeyIdentity | None:
+        """The org and scopes our key resolves to, from CampusBrain.
+
+        None for a legacy global key (not `cbk_...`), which has no identity
+        to report. Raises KnowledgeUnavailable when the key is rejected or
+        Brain cannot be reached."""
+        if not self.api_key.startswith("cbk_"):
+            return None
+        body = self._get("/api/v1/service-keys/me")
+        return KeyIdentity(org_id=body["org_id"], org_slug=body["org_slug"], name=body["name"],
+                           prefix=body["prefix"], scopes=tuple(body.get("scopes", [])))
 
     def list_documents(self, status: str | None = None) -> list[DocumentSummary]:
         body = self._get("/api/v1/documents", params={"status": status} if status else None)
@@ -214,10 +261,7 @@ class KnowledgeClient:
             if response.status_code == 200:
                 return response.json()
             if response.status_code in (401, 403):
-                raise KnowledgeUnavailable(
-                    f"Knowledge service rejected our credential ({response.status_code}). "
-                    "Check KNOWLEDGE_BASE_API_KEY matches Project 1's SERVICE_API_KEY."
-                )
+                raise KnowledgeUnavailable(_credential_error(response))
             if response.status_code == 404:
                 raise KnowledgeUnavailable(f"Not found: {path}")
             if response.status_code == 413:
