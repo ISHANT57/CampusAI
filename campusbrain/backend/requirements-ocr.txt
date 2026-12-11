@@ -3,4 +3,4 @@
 # OCR_ENABLED=true. Kept out of requirements.txt because PaddlePaddle is most
 # of the image and most of a 512 MB instance's memory.
 paddlepaddle==2.6.2
-paddleocr==2.8.1
+paddleocr==2.10.0

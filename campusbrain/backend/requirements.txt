@@ -1,24 +1,24 @@
-setuptools==75.1.0
-fastapi==0.115.0
-uvicorn[standard]==0.30.6
-sqlalchemy==2.0.35
-alembic==1.13.3
-psycopg2-binary==2.9.9
-pydantic-settings==2.5.2
+setuptools==75.9.1
+fastapi==0.165.2
+uvicorn[standard]==0.56.0
+sqlalchemy==2.1.10
+alembic==1.20.1
+psycopg2-binary==2.9.13
+pydantic-settings==2.16.4
 # Answer generation runs on the shared provider library (M-28), installed from
 # libs/campusai-llm next to this file by the Dockerfile and CI, not from an
 # index. Locally, from the repo root:  pip install -e libs/campusai-llm
-bcrypt==4.2.0
+bcrypt==4.3.0
 PyJWT==2.15.1
-email-validator==2.2.0
-boto3==1.43.53
+email-validator==2.4.0
+boto3==1.44.20
 python-magic==0.4.27
-python-multipart==0.0.12
-PyMuPDF==1.24.10
+python-multipart==0.0.34
+PyMuPDF==1.28.2
 Pillow==10.4.0
-unstructured[docx,pptx,xlsx,csv,md]==0.15.13
-langchain-text-splitters==0.3.0
-qdrant-client==1.11.3
-slowapi==0.1.9
-httpx==0.28.1
-pytest==8.3.3
+unstructured[docx,pptx,xlsx,csv,md]==0.18.32
+langchain-text-splitters==0.3.11
+qdrant-client==1.20.0
+slowapi==0.1.10
+httpx==0.29.0
+pytest==8.4.2
