@@ -69,6 +69,10 @@ class Settings(BaseSettings):
     # better than silently pointing at the wrong knowledge base.
     knowledge_base_url: str
     knowledge_base_api_key: str = ""
+    # M-25: how the knowledge tools reach CampusBrain. "rest" (default) uses
+    # /api/v1/search and /documents; "mcp" uses its MCP server, same key.
+    knowledge_transport: Literal["rest", "mcp"] = "rest"
+    knowledge_mcp_path: str = "/mcp"
 
     # Generous because Project 1 runs on Render's free tier, which spins down
     # after idle and can take ~50s to cold-start. A 20s timeout would make the

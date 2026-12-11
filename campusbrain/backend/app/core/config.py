@@ -57,6 +57,10 @@ class Settings(BaseSettings):
     # and can be revoked. This global key keeps working until it is unset.
     service_api_key_org_id: int = 1
 
+    # M-25: a tool call or resource read on the MCP server (/mcp) is answered
+    # with an error after this long, and its database statement is cancelled.
+    mcp_tool_timeout_seconds: float = 20.0
+
     # Object storage — Supabase Storage's S3-compatible API in every
     # environment now (no more self-hosted MinIO container anywhere,
     # including dev; see backend/MIGRATION.md). storage_endpoint is the full

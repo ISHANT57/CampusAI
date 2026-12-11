@@ -8,8 +8,7 @@ from app.core.dependencies import SearchPrincipal, require_access
 from app.core.service_keys import SEARCH
 from app.core.rate_limit import limiter
 from app.schemas.search import SearchRequest, SearchResponse
-from app.services import audit_service
-from app.services.retrieval_service import hybrid_search, keyword_search, semantic_search
+from app.services import audit_service, knowledge_read
 
 router = APIRouter(prefix="/search", tags=["search"])
 
@@ -39,12 +38,7 @@ def search(
     # org_id still comes from the credential, never the request body — a
     # caller can only ever search the organization its credential resolves to.
     org_id = principal.org_id
-    if payload.mode == "semantic":
-        hits = semantic_search(org_id, payload.query, payload.top_k, db=db)
-    elif payload.mode == "keyword":
-        hits = keyword_search(db, org_id, payload.query, payload.top_k)
-    else:
-        hits = hybrid_search(db, org_id, payload.query, payload.top_k)
+    hits = knowledge_read.search(db, org_id, payload.query, payload.top_k, payload.mode)
 
     # Phase 8: who searched the corpus, for what, and how much it returned.
     # user_id is None for a service-key caller -- there's no user row to

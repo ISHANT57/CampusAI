@@ -316,7 +316,13 @@ def get_client() -> KnowledgeClient:
     what lets the test suite run offline."""
     global _client
     if _client is None:
-        _client = KnowledgeClient()
+        if get_settings().knowledge_transport == "mcp":
+            # M-25: same tools, through CampusBrain's MCP server.
+            from app.tools.mcp_knowledge import McpKnowledgeClient
+
+            _client = McpKnowledgeClient()
+        else:
+            _client = KnowledgeClient()
     return _client
 
 

@@ -86,6 +86,7 @@ Configuration lives in `backend/app/core/config.py`. The app checks it at startu
 |---|---|---|
 | `DATABASE_URL` | yes | Postgres URL. Must use `postgresql+psycopg://` (psycopg3) |
 | `KNOWLEDGE_BASE_URL` | yes | Base URL of the CampusBrain API |
+| `KNOWLEDGE_TRANSPORT` | `rest` | `mcp` sends the knowledge tools through CampusBrain's MCP server (`/mcp`, M-25) |
 | `KNOWLEDGE_BASE_API_KEY` | | A per-org CampusBrain service key (`cbk_...`, scopes `search` + `documents:read`); check with `python cli.py check-kb`. The legacy global `SERVICE_API_KEY` still works (deprecated) |
 | `KNOWLEDGE_TIMEOUT` | | Seconds; default 30 |
 | `APP_SECRET` | yes | Signs trial-identity tokens and salts IP hashes |

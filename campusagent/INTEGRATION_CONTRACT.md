@@ -264,3 +264,24 @@ should have had.
 The mapping layer ([`app/tools/knowledge.py`](backend/app/tools/knowledge.py),
 per `ARCHITECTURE.md §B7`) is the single file that knows P1's wire format. That
 is deliberate: swapping P1 for any other retrieval service is a one-file change.
+
+## MCP (M-25)
+
+CampusBrain also serves its read API as an MCP server at `POST /mcp`
+(Streamable HTTP, JSON responses, stateless). Same per-org key (M-24) in
+`X-API-Key`; same M-06 rule (public orgs only).
+
+| | |
+|---|---|
+| Protocol | initialize-handshake era: `2025-03-26`, `2025-06-18`, `2025-11-25`. `server/discover` (2026-07-28) is answered with method-not-found, so current clients fall back to the handshake |
+| Tools (read-only) | `search` (scope `search`), `list_documents`, `read_document` (scope `documents:read`). A key sees only the tools its scopes allow |
+| Resources | `campusbrain://documents/{id}` (template), listed and read with `documents:read` |
+| Limits | `MCP_TOOL_TIMEOUT_SECONDS` (20 s) per call, with a matching Postgres statement timeout; 120 requests/min per key; `Origin` checked against `CORS_ALLOWED_ORIGINS` |
+| Audit | every tool call and resource read: `mcp.tool_call` / `mcp.resource_read`, with the key id, outcome and duration |
+
+The agent uses it with `KNOWLEDGE_TRANSPORT=mcp` (default `rest`); its three
+knowledge tools are unchanged. Both sides are hand-written because the
+official SDK needs Starlette 1.x and both services pin FastAPI 0.115.
+Interoperability is checked with the official SDK client in its own
+virtualenv: `campusbrain/backend/scripts/mcp_sdk_check.py`.
+

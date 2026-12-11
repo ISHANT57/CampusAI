@@ -308,6 +308,7 @@ def cmd_eval_record(args: argparse.Namespace) -> int:
 
 def cmd_check_kb(args: argparse.Namespace) -> int:
     """M-24: which CampusBrain org and scopes KNOWLEDGE_BASE_API_KEY has."""
+    from app.core.config import get_settings
     from app.tools.knowledge import KnowledgeUnavailable, get_client
 
     client = get_client()
@@ -324,6 +325,15 @@ def cmd_check_kb(args: argparse.Namespace) -> int:
     console.print(f"org      {identity.org_slug} (id {identity.org_id})")
     console.print(f"key      {identity.name} (cbk_{identity.prefix}_…)")
     console.print(f"scopes   {', '.join(identity.scopes) or 'none'}")
+    transport = get_settings().knowledge_transport
+    console.print(f"via      {transport}")
+    if transport == "mcp":
+        try:
+            tools = [t["name"] for t in client.list_tools()]  # type: ignore[attr-defined]
+        except KnowledgeUnavailable as e:
+            console.print(f"[red]MCP: {e}[/red]")
+            return 1
+        console.print(f"mcp      tools: {', '.join(tools) or 'none'}")
     if missing := identity.missing():
         console.print(f"[yellow]missing  {', '.join(missing)}: the knowledge tools that need it will fail.[/yellow]")
         return 1

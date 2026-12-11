@@ -19,20 +19,17 @@ from app.core.service_keys import DOCUMENTS_READ
 from app.core.rate_limit import limiter
 from app.core.upload_policy import MAX_UPLOAD_SIZE_BYTES
 from app.infrastructure import storage
-from app.models.chunk import Chunk
-from app.models.document import Document, DocumentStatus
+from app.models.document import DocumentStatus
 from app.models.user import User, UserRole
 from app.repositories.document_repository import DocumentRepository
-from app.schemas.document import DocumentListResponse, DocumentPage, DocumentRead, DocumentText
-from app.services import audit_service, document_lifecycle
+from app.schemas.document import DocumentListResponse, DocumentRead, DocumentText
+from app.services import audit_service, document_lifecycle, knowledge_read
 from app.services.document_service import DocumentValidationError, upload_document
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
-# Ceiling on a single /text response. Roughly 250k characters is ~60k tokens —
-# already more than most consumers can use in one prompt, and enough to hurt a
-# 512Mi instance if several land at once.
-MAX_DOCUMENT_TEXT_CHARS = 250_000
+# Kept as a name here: tests and callers import it from this module.
+MAX_DOCUMENT_TEXT_CHARS = knowledge_read.MAX_DOCUMENT_TEXT_CHARS
 
 _READ_CHUNK_BYTES = 1024 * 1024
 
@@ -110,15 +107,9 @@ def list_documents(
     Paginated because a corpus grows without bound and an unpaginated list
     endpoint is a latent OOM on a 512Mi instance.
     """
-    org_id = principal.org_id
-    query = db.query(Document).filter(Document.org_id == org_id)
-    if status_filter is not None:
-        query = query.filter(Document.status == status_filter)
-    if collection_id is not None:
-        query = query.filter(Document.collection_id == collection_id)
-
-    total = query.count()
-    documents = query.order_by(Document.id).offset(offset).limit(limit).all()
+    documents, total = knowledge_read.list_documents(
+        db, principal.org_id, status=status_filter, collection_id=collection_id, limit=limit, offset=offset,
+    )
     return DocumentListResponse(documents=documents, total=total)
 
 
@@ -256,41 +247,9 @@ def get_document_text(
     document_id, page_number, chunk_index and text, so this is one ordered
     query plus a group-by.
     """
-    org_id = principal.org_id
-    document = DocumentRepository(db, org_id).get(document_id)
-    if document is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
-
-    query = db.query(Chunk).filter(Chunk.document_id == document_id, Chunk.org_id == org_id)
-    if page_from is not None:
-        query = query.filter(Chunk.page_number >= page_from)
-    if page_to is not None:
-        query = query.filter(Chunk.page_number <= page_to)
-
-    chunks = query.order_by(Chunk.page_number, Chunk.chunk_index).all()
-
-    # Bounded. An unbounded full-text response on a 512Mi instance is an OOM
-    # waiting to happen, and this deploy already learned that lesson once with
-    # uvicorn workers (see DEPLOYMENT_JOURNAL.md). The error names the fix
-    # rather than just refusing.
-    total_chars = sum(len(c.text) for c in chunks)
-    if total_chars > MAX_DOCUMENT_TEXT_CHARS:
-        raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail=(
-                f"Document text is {total_chars} characters, above the "
-                f"{MAX_DOCUMENT_TEXT_CHARS} limit. Request a page range with "
-                f"page_from/page_to (document has {document.page_count or '?'} pages)."
-            ),
-        )
-
-    pages: dict[int, list[str]] = {}
-    for chunk in chunks:
-        pages.setdefault(chunk.page_number, []).append(chunk.text)
-
-    return DocumentText(
-        document_id=document.id,
-        filename=document.filename,
-        page_count=document.page_count,
-        pages=[DocumentPage(page_number=n, text="\n".join(t)) for n, t in sorted(pages.items())],
-    )
+    try:
+        return knowledge_read.document_text(db, principal.org_id, document_id, page_from, page_to)
+    except knowledge_read.DocumentNotFound:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found") from None
+    except knowledge_read.DocumentTooLarge as e:
+        raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail=str(e)) from None
