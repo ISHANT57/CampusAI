@@ -1,0 +1,50 @@
+# Staging overrides (M-37), layered on deploy/compose.yaml:
+#
+#   docker compose -f deploy/compose.yaml -f deploy/compose.staging.yaml \
+#       --env-file deploy/staging.env up -d
+#
+# What changes from the base file, and why:
+#   - images are never built here: a staging stack runs a tagged release
+#     (CAMPUSAI_VERSION is required), the same images production would run
+#   - memory limits at Render's free-tier size, so an OOM shows up here first
+#   - APIs bound to 127.0.0.1: a reverse proxy with TLS sits in front
+#   - bounded container logs
+x-logging: &logging
+  logging:
+    driver: json-file
+    options: {max-size: "10m", max-file: "5"}
+
+services:
+  postgres:
+    <<: *logging
+    deploy: {resources: {limits: {memory: 512m}}}
+  qdrant:
+    <<: *logging
+    deploy: {resources: {limits: {memory: 512m}}}
+  objectstore:
+    <<: *logging
+    deploy: {resources: {limits: {memory: 256m}}}
+  brain:
+    <<: *logging
+    image: "campusai/brain:${CAMPUSAI_VERSION:?staging runs a tagged release, set CAMPUSAI_VERSION}"
+    build: !reset null
+    pull_policy: never
+    ports: !override
+      - "127.0.0.1:${BRAIN_PORT:-8000}:8000"
+    deploy: {resources: {limits: {memory: 512m}}}
+  agent:
+    <<: *logging
+    image: "campusai/agent:${CAMPUSAI_VERSION:?staging runs a tagged release, set CAMPUSAI_VERSION}"
+    build: !reset null
+    pull_policy: never
+    ports: !override
+      - "127.0.0.1:${AGENT_PORT:-8001}:8000"
+    deploy: {resources: {limits: {memory: 512m}}}
+  web:
+    <<: *logging
+    image: "campusai/web:${CAMPUSAI_VERSION:?staging runs a tagged release, set CAMPUSAI_VERSION}"
+    build: !reset null
+    pull_policy: never
+    ports: !override
+      - "127.0.0.1:${AGENT_UI_PORT:-8080}:8080"
+      - "127.0.0.1:${BRAIN_UI_PORT:-8081}:8081"

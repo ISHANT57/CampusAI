@@ -1,0 +1,181 @@
+# The whole CampusAI platform on one machine (M-37).
+#
+#   cp deploy/.env.example deploy/.env      # then fill in the secrets
+#   docker compose -f deploy/compose.yaml --env-file deploy/.env up -d --build
+#   sh deploy/scripts/bootstrap.sh           # once: bucket, admin, the agent's service key
+#
+# Staging: add -f deploy/compose.staging.yaml (deploy/RUNBOOK.md).
+#
+# Services                          host port (default)
+#   postgres     both databases      not published
+#   qdrant       vectors             not published
+#   objectstore  S3 (SeaweedFS)      not published
+#   brain        CampusBrain API     8000
+#   agent        CampusAgent API     8001
+#   web          both frontends      8080 (agent UI), 8081 (Brain admin UI)
+#   ops          backup / restore    run on demand: `--profile ops run --rm ops ...`
+#   ollama       local models (M-32) only with `--profile local-llm`; not published
+#
+# Every image is pinned. Application images are tagged ${CAMPUSAI_VERSION}
+# (default "local"): a rollback is re-tagging and `up -d` (RUNBOOK.md).
+
+name: ${COMPOSE_PROJECT_NAME:-campusai}
+
+x-restart: &restart
+  restart: unless-stopped
+
+services:
+  postgres:
+    <<: *restart
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-campusai}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}
+      POSTGRES_DB: campusbrain
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      # Creates the second database (campusagent) on first start only.
+      - ./postgres:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d campusagent"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  qdrant:
+    <<: *restart
+    # The version CampusBrain's CI tests against and its client pins.
+    image: qdrant/qdrant:v1.11.3
+    volumes:
+      - qdrant_data:/qdrant/storage
+      - qdrant_snapshots:/qdrant/snapshots
+
+  objectstore:
+    <<: *restart
+    # S3-compatible, data on a volume. (MinIO no longer publishes images on
+    # Docker Hub; CI's moto keeps everything in memory, which a backup drill
+    # cannot use.)
+    image: chrislusf/seaweedfs:3.80
+    entrypoint: ["sh", "/config/start.sh"]
+    environment:
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-campusai}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?set S3_SECRET_KEY in deploy/.env}
+    volumes:
+      - object_data:/data
+      - ./objectstore:/config:ro
+
+  brain:
+    <<: *restart
+    image: campusai/brain:${CAMPUSAI_VERSION:-local}
+    build:
+      context: ..
+      dockerfile: campusbrain/backend/Dockerfile
+    # Migrate, optionally create the admin, then serve (one worker).
+    command: ["sh", "scripts/render-start.sh"]
+    environment:
+      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-campusai}:${POSTGRES_PASSWORD}@postgres:5432/campusbrain
+      JWT_SECRET_KEY: ${BRAIN_JWT_SECRET:?set BRAIN_JWT_SECRET in deploy/.env}
+      STORAGE_ENDPOINT: http://objectstore:8333
+      STORAGE_REGION: us-east-1
+      STORAGE_ACCESS_KEY: ${S3_ACCESS_KEY:-campusai}
+      STORAGE_SECRET_KEY: ${S3_SECRET_KEY}
+      STORAGE_BUCKET_NAME: documents
+      QDRANT_HOST: qdrant
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      JINA_API_KEY: ${JINA_API_KEY:-}
+      CORS_ALLOWED_ORIGINS: ${BRAIN_CORS_ORIGINS:-http://localhost:8081,http://localhost:8080}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+    ports:
+      - "${BRAIN_PORT:-8000}:8000"
+    depends_on:
+      postgres: {condition: service_healthy}
+      qdrant: {condition: service_started}
+      objectstore: {condition: service_started}
+
+  agent:
+    <<: *restart
+    image: campusai/agent:${CAMPUSAI_VERSION:-local}
+    build:
+      context: ..
+      dockerfile: campusagent/backend/Dockerfile
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-campusai}:${POSTGRES_PASSWORD}@postgres:5432/campusagent
+      APP_SECRET: ${AGENT_APP_SECRET:?set AGENT_APP_SECRET in deploy/.env}
+      KNOWLEDGE_BASE_URL: http://brain:8000
+      KNOWLEDGE_BASE_API_KEY: ${KNOWLEDGE_BASE_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      # Trial runs. The hosted key defaults to GEMINI_API_KEY; for local
+      # inference set HOSTED_PROVIDER=ollama (or HOSTED_FALLBACK_PROVIDER) and
+      # start the ollama profile (RUNBOOK.md, "Local models").
+      # Without a provider key the agent still starts (trials are refused per
+      # run). Set true to fail at start-up instead when a key is missing.
+      REQUIRE_PROVIDER_KEYS: ${REQUIRE_PROVIDER_KEYS:-false}
+      HOSTED_PROVIDER: ${HOSTED_PROVIDER:-gemini}
+      HOSTED_MODEL: ${HOSTED_MODEL:-}
+      HOSTED_API_KEY: ${HOSTED_API_KEY:-${GEMINI_API_KEY:-}}
+      HOSTED_BASE_URL: ${HOSTED_BASE_URL:-}
+      HOSTED_FALLBACK_PROVIDER: ${HOSTED_FALLBACK_PROVIDER:-}
+      HOSTED_FALLBACK_MODEL: ${HOSTED_FALLBACK_MODEL:-}
+      HOSTED_FALLBACK_API_KEY: ${HOSTED_FALLBACK_API_KEY:-}
+      HOSTED_FALLBACK_BASE_URL: ${HOSTED_FALLBACK_BASE_URL:-}
+      HOSTED_ALLOW_PRIVATE: ${HOSTED_ALLOW_PRIVATE:-false}
+      CORS_ALLOWED_ORIGINS: ${AGENT_CORS_ORIGINS:-http://localhost:8080}
+    ports:
+      - "${AGENT_PORT:-8001}:8000"
+    depends_on:
+      postgres: {condition: service_healthy}
+      brain: {condition: service_healthy}
+
+  web:
+    <<: *restart
+    image: campusai/web:${CAMPUSAI_VERSION:-local}
+    build:
+      context: ..
+      dockerfile: deploy/web/Dockerfile
+      args:
+        # Baked into the bundles at build time (Vite): the URLs a BROWSER
+        # uses to reach the APIs, not the in-network names.
+        AGENT_API_URL: ${AGENT_PUBLIC_URL:-http://localhost:8001}
+        BRAIN_API_URL: ${BRAIN_PUBLIC_URL:-http://localhost:8000}
+    ports:
+      - "${AGENT_UI_PORT:-8080}:8080"
+      - "${BRAIN_UI_PORT:-8081}:8081"
+    depends_on: [agent, brain]
+
+  ollama:
+    # Local inference (M-32), CPU by default. Pull a model once:
+    #   docker compose ... exec ollama ollama pull qwen2.5:3b
+    image: ollama/ollama:0.9.6
+    profiles: ["local-llm"]
+    <<: *restart
+    environment:
+      OLLAMA_NUM_PARALLEL: ${OLLAMA_NUM_PARALLEL:-2}
+      OLLAMA_KEEP_ALIVE: 30m
+    volumes:
+      - ollama_models:/root/.ollama
+
+  ops:
+    image: campusai/ops:${CAMPUSAI_VERSION:-local}
+    build: ./ops
+    profiles: ["ops"]
+    environment:
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER:-campusai}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      DATABASES: campusbrain,campusagent
+      QDRANT_URL: http://qdrant:6333
+      S3_ENDPOINT: http://objectstore:8333
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-campusai}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
+      S3_BUCKET: documents
+    volumes:
+      - ${BACKUP_DIR:-./backups}:/backups
+
+volumes:
+  postgres_data:
+  qdrant_data:
+  qdrant_snapshots:
+  object_data:
+  ollama_models:

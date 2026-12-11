@@ -82,6 +82,11 @@ def test_key_is_not_required_for_an_inactive_provider():
     assert s.llm_primary_provider == "openrouter"
 
 
+def test_a_keyless_install_can_opt_out_of_the_start_up_check():
+    s = Settings(**{**BASE, "gemini_api_key": "", "openrouter_api_key": ""}, require_provider_keys=False)
+    assert s.gemini_api_key == ""
+
+
 def test_budget_bounds_are_enforced():
     with pytest.raises(ValidationError):
         Settings(**BASE, max_steps=0)

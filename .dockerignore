@@ -1,11 +1,20 @@
 # The build context is the REPOSITORY ROOT (M-27: the agent image needs
 # libs/campusai-llm, and a Docker build cannot see outside its context).
 # So this file allow-lists: nothing is sent to the builder unless named here.
-# Used by campusagent/backend/Dockerfile and campusbrain/backend/Dockerfile.
+# Used by campusagent/backend/Dockerfile, campusbrain/backend/Dockerfile and deploy/web/Dockerfile.
 *
 !libs/campusai-llm/
 !campusagent/backend/
 !campusbrain/backend/
+# deploy/web/Dockerfile (M-37): both frontends and the nginx config.
+!campusagent/frontend/
+!campusbrain/frontend/
+!deploy/web/
+**/node_modules/
+**/dist/
+campusagent/frontend/e2e/
+campusagent/frontend/test-results/
+campusagent/frontend/playwright-report/
 
 # Secrets must never enter the image — Render supplies them as environment
 # variables. An image is a distributable artifact; a key baked into one leaks

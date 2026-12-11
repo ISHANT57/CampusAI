@@ -44,6 +44,12 @@ class Settings(BaseSettings):
     # which is the whole claim the provider abstraction makes.
     llm_primary_provider: ProviderName = "gemini"
     llm_fallback_provider: ProviderName = "openrouter"
+    # Fail at start-up when the keys above are missing (the default, and what
+    # a hosted deploy wants). False for an install that runs WITHOUT a
+    # provider key on purpose (M-37 compose stack, backup drills, local
+    # models only): trial runs are then refused per run with
+    # `hosted_unconfigured`, and BYOK still works.
+    require_provider_keys: bool = True
 
     gemini_api_key: str = ""
     gemini_model: str = "gemini-2.5-flash"
@@ -199,6 +205,15 @@ class Settings(BaseSettings):
     hosted_fallback_provider: str = ""
     hosted_fallback_model: str = ""
     hosted_fallback_api_key: str = ""
+    # Local inference (M-32): an operator-run model server as the hosted
+    # model or its fallback, e.g. HOSTED_FALLBACK_PROVIDER=ollama with
+    # HOSTED_FALLBACK_BASE_URL=http://ollama:11434/v1. A local entry needs no
+    # key. HOSTED_ALLOW_PRIVATE lets these operator-set URLs reach the
+    # deployment's own private network (a compose service); link-local and the
+    # metadata address stay refused, and BYOK URLs are never affected.
+    hosted_base_url: str = ""
+    hosted_fallback_base_url: str = ""
+    hosted_allow_private: bool = False
 
     # -- Trial limits (raise these when upgrading to a paid hosted plan) ------
     trial_runs_per_identity: int = Field(default=2, ge=0)
@@ -287,6 +302,8 @@ class Settings(BaseSettings):
         required would defer the failure to the first LLM call — the exact
         fail-late behaviour this module exists to prevent.
         """
+        if not self.require_provider_keys:
+            return self
         needed = {self.llm_primary_provider, self.llm_fallback_provider}
         missing = [
             f"{name.upper()}_API_KEY"
