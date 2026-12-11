@@ -1,4 +1,4 @@
-# CampusBrain retrieval evaluation (M-12, M-13)
+# CampusBrain retrieval and generation evaluation (M-12 to M-15)
 
 ## Dataset: `dataset_v1.jsonl`
 
@@ -62,6 +62,47 @@ python scripts/eval_retrieval.py --split dev --out ../eval/results/<date>-<modes
 The full reports are in `results/`. Run conditions: 137 chunks of 1000 characters with 200 overlap; local Postgres 16; no provider keys.
 
 **Not yet measured:** the dense, hybrid and hybrid+rerank baselines. They need the embedding and rerank keys and will be added from a real run. Until then, no claim is made about how they compare to sparse.
+
+## M-14: retrieval experiments
+
+One change at a time, scored against the baseline on `dev`; `heldout` is read only for a change that already won on dev.
+
+| experiment | needs a key | status |
+|---|---|---|
+| Real BM25 (`bm25` mode, `app/evaluation/experiments.py`) | no | **Won on dev, held on held-out** (below). Not yet in production |
+| Parent-child chunks (`bm25_parent_child`: BM25 over ~300-character windows, a hit returns its 1000-character parent) | no | **Not a win** over plain BM25 on dev (Recall@5 up, MRR and Recall@10 down), so held-out was not read |
+| Embedding `taskType` (RETRIEVAL_DOCUMENT / RETRIEVAL_QUERY) | yes | not run |
+| Batched embeddings | yes | not run |
+| MMR | yes (dense vectors) | not run |
+| Query rewriting | yes (a model call) | not run |
+
+| run (2026-12-11) | split | answerable | MRR | Hit@1 | Hit@5 | Recall@5 | nDCG@5 | Recall@10 | leaks |
+|---|---|---|---|---|---|---|---|---|---|
+| sparse (baseline, re-run) | dev | 78 | 0.469 | 0.333 | 0.680 | 0.606 | 0.438 | 0.718 | 0 |
+| **bm25** | dev | 78 | **0.560** | **0.397** | **0.782** | 0.686 | 0.527 | **0.818** | 0 |
+| bm25_parent_child | dev | 78 | 0.553 | 0.397 | 0.782 | **0.722** | **0.530** | 0.806 | 0 |
+| sparse (baseline, re-run) | held-out | 32 | 0.512 | 0.406 | 0.625 | 0.578 | 0.458 | 0.719 | 0 |
+| **bm25** | held-out | 32 | **0.620** | **0.500** | **0.781** | **0.703** | **0.565** | **0.813** | 0 |
+
+Reports: `results/2026-12-11-m14-*.json`. Same conditions as the M-13 baseline (137 chunks of 1000 characters with 200 overlap, local Postgres 16, no provider keys). The sparse baseline re-run differs slightly from 2026-12-08 (dev MRR 0.469 against 0.464): the keyword path has changed since, and the table compares runs from the same day.
+
+**Why BM25 is not in production yet.** Answers are served by `hybrid` (RRF of dense and sparse, then the reranker), not by sparse alone. A better sparse leg only matters if it survives fusion, and the dense side can only be measured with the embedding key. The next step is the `hybrid` run with each sparse leg. Adopting BM25 also needs a design for keeping per-org term statistics current as documents change; for example, Postgres with corpus statistics, or a `pg_search`-style index.
+
+## M-15: generation evaluation
+
+`backend/scripts/eval_generation.py` runs the production retrieval, guardrail and RAG prompt, plus one model call per question per prompt version. It scores the model's **raw** output with deterministic metrics (`app/evaluation/generation_metrics.py`):
+
+| metric | what |
+|---|---|
+| refusal accuracy, precision, recall | answer or refuse, against `answerable` (guardrail refusals counted separately) |
+| citation rate, invalid markers | the answer cites, and every `[n]` exists |
+| citation support | the cited passages contain a labelled evidence span |
+| numeric faithfulness | share of the answer's numbers found in the passages it cites |
+| answer overlap F1 | token F1 against the labelled answer: a proxy, not accuracy |
+
+Every raw answer is written to `--record`, and `--answers` re-scores a recorded file with no model call. An LLM judge for paraphrased claims (RAGAS-style faithfulness) is not included; it would cost model calls too.
+
+Prompt versions: `v2` (current) and `v3` (each passage fenced in `<source id=…>` with a data-not-instructions rule; a planted `</source>` is defanged). Production uses `RAG_PROMPT_VERSION`, default `v2`, and logs the version on every answer. **Not yet run:** it needs `GEMINI_API_KEY` and spends real calls (96 dev questions × 2 versions = up to 192 generations, plus embedding the corpus).
 
 ## Known contradictions in the corpus
 

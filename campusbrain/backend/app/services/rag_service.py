@@ -12,7 +12,7 @@ from app.infrastructure.llm.provider import get_llm_provider
 from app.infrastructure.usage import TokenUsage
 from app.services import eval_service, usage_service
 from app.services.guardrails import sanitize_context
-from app.services.prompt_templates import NO_EVIDENCE_RESPONSE, PROMPT_VERSION, build_rag_prompt
+from app.services.prompt_templates import NO_EVIDENCE_RESPONSE, build_rag_prompt, prompt_version
 from app.services.retrieval_service import hybrid_search
 
 logger = logging.getLogger("rag")
@@ -167,7 +167,7 @@ def _log_answer(
         "refused": refused,
         "citation_count": len(citations),
         "relevance_threshold": RELEVANCE_THRESHOLD,
-        "prompt_version": PROMPT_VERSION,
+        "prompt_version": prompt_version(),
         "llm_model": settings.gemini_llm_model,
         "embedding_model": settings.embedding_model,
         "retrieval_ms": round(retrieval_ms),
@@ -202,7 +202,7 @@ def _log_answer(
         citations=citations,
         refused=refused,
         best_semantic_score=round(best_semantic, 4),
-        prompt_version=PROMPT_VERSION,
+        prompt_version=prompt_version(),
         llm_model=settings.gemini_llm_model,
         embedding_model=settings.embedding_model,
         retrieval_ms=round(retrieval_ms),

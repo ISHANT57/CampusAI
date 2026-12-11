@@ -11,6 +11,12 @@ Modes:
   hybrid         RRF of the two, reranker switched off
   hybrid_rerank  the production path: RRF then the cross-encoder (JINA_API_KEY)
 
+M-14 experiments (app/evaluation/experiments.py), no key needed, not used by
+the service:
+  bm25               Okapi BM25 over the same chunks, in memory
+  bm25_parent_child  BM25 over ~300-character child windows; a hit returns
+                     its whole parent chunk
+
 A mode whose key is missing is reported as skipped with the reason. It is
 never approximated: a number in a report always came from a real run.
 
@@ -43,6 +49,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.core.config import settings  # noqa: E402
 from app.core.database import SessionLocal  # noqa: E402
 from app.evaluation import dataset as ds  # noqa: E402
+from app.evaluation import experiments  # noqa: E402
 from app.evaluation.retrieval_metrics import aggregate, normalise, score_question, spans_covered  # noqa: E402
 from app.infrastructure import vector_store  # noqa: E402
 from app.models.chunk import Chunk  # noqa: E402
@@ -57,12 +64,18 @@ from app.services.extraction.router import extract  # noqa: E402
 ROOT = Path(__file__).resolve().parents[2]          # campusbrain/
 DEFAULT_DATASET = ROOT / "eval" / "dataset_v1.jsonl"
 DEFAULT_CORPUS = ROOT / "resources"
-ALL_MODES = ("sparse", "dense", "hybrid", "hybrid_rerank")
+PRODUCTION_MODES = ("sparse", "dense", "hybrid", "hybrid_rerank")
+EXPERIMENT_MODES = ("bm25", "bm25_parent_child")
+ALL_MODES = PRODUCTION_MODES + EXPERIMENT_MODES
+NO_KEY_MODES = ("sparse",) + EXPERIMENT_MODES
+# In-memory experiment indexes, per org: an org with none (the empty org of
+# the cross-tenant probe) gets no hits, as the database would give it.
+_EXPERIMENT_INDEXES: dict[tuple[str, int], object] = {}
 KS = (1, 3, 5, 10)
 
 
 def unavailable(mode: str) -> str | None:
-    if mode != "sparse" and not settings.gemini_api_key:
+    if mode not in NO_KEY_MODES and not settings.gemini_api_key:
         return "GEMINI_API_KEY not set (dense retrieval needs the real embedding model)"
     if mode == "hybrid_rerank" and not settings.jina_api_key:
         return "JINA_API_KEY not set (reranker)"
@@ -99,7 +112,18 @@ def index_corpus(db, org_id: int, corpus: Path, embed: bool) -> list[Chunk]:
     return db.query(Chunk).filter(Chunk.org_id == org_id).order_by(Chunk.id).all()
 
 
+def build_experiments(org_id: int, chunks: list[Chunk], modes: list[str]) -> None:
+    docs = [experiments.Doc(c.id, c.document_id, c.page_number, c.text) for c in chunks]
+    if "bm25" in modes:
+        _EXPERIMENT_INDEXES[("bm25", org_id)] = experiments.BM25Index(docs)
+    if "bm25_parent_child" in modes:
+        _EXPERIMENT_INDEXES[("bm25_parent_child", org_id)] = experiments.ParentChildIndex(docs)
+
+
 def retrieve(mode: str, db, org_id: int, query: str, k: int) -> list[dict]:
+    if mode in EXPERIMENT_MODES:
+        index = _EXPERIMENT_INDEXES.get((mode, org_id))
+        return index.search(query, k) if index is not None else []  # type: ignore[attr-defined]
     if mode == "sparse":
         return retrieval_service.keyword_search(db, org_id, query, k)
     if mode == "dense":
@@ -194,13 +218,14 @@ def main(argv=None) -> int:
         ap.error(f"unknown modes: {sorted(bad)}")
     skipped = {m: r for m in modes if (r := unavailable(m))}
     runnable = [m for m in modes if m not in skipped]
-    embed = any(m != "sparse" for m in runnable)
+    embed = any(m not in NO_KEY_MODES for m in runnable)
 
     db = SessionLocal()
     org_id = make_org(db, "corpus")
     empty_org_id = make_org(db, "empty")
     try:
         chunks = index_corpus(db, org_id, args.corpus, embed=embed)
+        build_experiments(org_id, chunks, runnable)
         unlabelled = [q.id for q in questions if q.answerable and not any(
             spans_covered([normalise(s) for _, s in q.evidence], c.text) for c in chunks)]
         report = {

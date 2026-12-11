@@ -93,6 +93,9 @@ class Settings(BaseSettings):
     # client sent: Gemini's own default temperature (1.0) and no output cap
     # (None = the model's limit), with the same 120 s timeout and 3 tries.
     llm_temperature: float = 1.0
+    # Which RAG prompt answers are built with (services/prompt_templates.py):
+    # v2 (default) or v3, which fences each passage as a <source> element (M-15).
+    rag_prompt_version: str = "v2"
     llm_max_output_tokens: int | None = None
     llm_timeout_seconds: float = 120.0
     llm_retry_attempts: int = 3

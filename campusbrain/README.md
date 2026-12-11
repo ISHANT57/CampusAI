@@ -144,6 +144,7 @@ Then open http://localhost:5173 and ask a question.
 | `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | no | Query-embedding cache; disabled when unset |
 | `LLM_FALLBACK_PROVIDER`, `LLM_FALLBACK_MODEL`, `LLM_FALLBACK_API_KEY` | no | Second answer model, any name in `libs/campusai-llm` `catalogue.json`. Tried when Gemini fails; for a streamed answer only before the first token (M-28) |
 | `OPENROUTER_API_KEY`, `LLM_MODEL` | no | Key and model for `LLM_FALLBACK_PROVIDER=openrouter` when the `LLM_FALLBACK_*` ones are blank |
+| `RAG_PROMPT_VERSION` | no | `v2` (default) or `v3`, which fences each retrieved passage as a `<source>` element (M-15; see `eval/README.md`) |
 | `LLM_TEMPERATURE`, `LLM_MAX_OUTPUT_TOKENS`, `LLM_TIMEOUT_SECONDS` | no | Defaults `1.0`, none (the model's limit), `120` |
 | `LLM_RETRY_ATTEMPTS`, `LLM_RETRY_MAX_DELAY_SECONDS`, `LLM_BREAKER_FAILURES`, `LLM_BREAKER_RESET_SECONDS` | no | Retries on 429/5xx/timeouts (default 3, waits up to 8 s) and the circuit breaker (opens after 5 failures in a row, probes after 30 s). Usage, cost and circuit state are on `/metrics` |
 
