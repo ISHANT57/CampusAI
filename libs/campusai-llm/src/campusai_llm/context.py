@@ -21,9 +21,6 @@ import math
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from typing import TypeVar
-
-T = TypeVar("T")
 
 # --- token estimate ------------------------------------------------------------
 
@@ -60,7 +57,7 @@ def _shingles(words: list[str], n: int = 5) -> set[tuple[str, ...]]:
     return {tuple(words[i:i + n]) for i in range(len(words) - n + 1)}
 
 
-def dedup_passages(passages: Sequence[T], text: Callable[[T], str], *,
+def dedup_passages[T](passages: Sequence[T], text: Callable[[T], str], *,
                    threshold: float = 0.8) -> tuple[list[T], list[int]]:
     """Passages in order, minus any that mostly repeats one kept before it.
 
