@@ -244,6 +244,68 @@ def cmd_eval(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_eval_replay(args: argparse.Namespace) -> int:
+    """Agent eval v2, offline (M-20): replay cassettes through the real loop
+    and score whole trajectories. No keys, no network, no Postgres."""
+    import json
+    import pathlib
+
+    from app.eval.replay import REFERENCE_PATH, load_cassettes, replay_all
+    from app.eval.scoring_v2 import load_goals_v2
+
+    source = pathlib.Path(args.cassettes) if args.cassettes else REFERENCE_PATH
+    report, missing, drift = replay_all(load_goals_v2(), load_cassettes(source), only=args.only)
+    summary = report.as_dict()
+    if args.json:
+        print(json.dumps({**summary, "missing_cassettes": missing, "prompt_drift_turns": drift,
+                          "failures": report.failures()}, indent=1))
+    else:
+        table = Table(title=f"agent eval v2 ({summary['source']})")
+        table.add_column("metric", style="bold")
+        table.add_column("value", justify="right")
+        for k, v in summary.items():
+            if k not in ("by_kind", "source"):
+                table.add_row(k.replace("_", " "), str(v))
+        console.print(table)
+        for goal_id, why in report.failures():
+            console.print(f"[red]{goal_id}[/] " + "; ".join(why))
+        if missing:
+            console.print(f"[yellow]no cassette for {len(missing)} goal(s): {', '.join(missing)}[/]")
+        if drift:
+            console.print(f"[yellow]{drift} recorded turn(s) answered a prompt that has since changed: "
+                          "re-record before trusting these numbers[/]")
+    failed = len(report.failures())
+    return 1 if (args.strict and (failed or missing)) else 0
+
+
+def cmd_eval_record(args: argparse.Namespace) -> int:
+    """Run the v2 goals LIVE and save a cassette per goal (M-20). Costs real
+    provider calls; needs keys and a reachable knowledge service."""
+    import pathlib
+    import time
+
+    from app.core.database import SessionLocal
+    from app.eval.replay import CASSETTE_DIR, record_goal, save_cassette
+    from app.eval.scoring_v2 import load_goals_v2
+    from app.llm.manager import resolve
+
+    resolved = resolve(_context(args))
+    out = pathlib.Path(args.out) if args.out else CASSETTE_DIR / "recorded" / resolved.model.replace("/", "_")
+    goals = [g for g in load_goals_v2() if not args.only or g["id"] in args.only]
+    db = SessionLocal()
+    try:
+        for i, goal in enumerate(goals):
+            console.print(f"[cyan]{goal['id']}[/] {goal['goal'][:72]}")
+            path = save_cassette(record_goal(db, goal, resolved), out)
+            console.print(f"      saved {path}")
+            if i < len(goals) - 1:
+                time.sleep(args.pause)
+    finally:
+        db.close()
+    console.print(f"Replay and score with: python cli.py eval-replay --cassettes {out}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="cli.py", description="CampusBrain autonomous agent.")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -274,6 +336,24 @@ def build_parser() -> argparse.ArgumentParser:
     p_eval = sub.add_parser("eval", help="Run the golden set and report metrics.")
     p_eval.add_argument("--only", nargs="*", default=None, help="Restrict to these goal ids, e.g. G01 G04.")
     p_eval.set_defaults(func=cmd_eval)
+
+    p_replay = sub.add_parser("eval-replay", help="Agent eval v2: replay recorded runs offline and score them.")
+    p_replay.add_argument("--cassettes", default=None,
+                          help="A cassette file or directory (default: the hand-written reference set).")
+    p_replay.add_argument("--only", nargs="*", default=None, help="Restrict to these goal ids, e.g. V01 V11.")
+    p_replay.add_argument("--json", action="store_true", help="Print the report as JSON.")
+    p_replay.add_argument("--strict", action="store_true", help="Exit 1 if any goal fails or has no cassette.")
+    p_replay.set_defaults(func=cmd_eval_replay)
+
+    p_record = sub.add_parser("eval-record", help="Agent eval v2: run the goals live and save cassettes.")
+    p_record.add_argument("--only", nargs="*", default=None, help="Restrict to these goal ids.")
+    p_record.add_argument("--out", default=None, help="Directory for the cassettes.")
+    p_record.add_argument("--pause", type=float, default=3.0, help="Seconds between goals (free-tier limits).")
+    p_record.add_argument("--provider", default=None, help="BYOK provider (omit for the hosted trial).")
+    p_record.add_argument("--model", default=None)
+    p_record.add_argument("--api-key", default=None)
+    p_record.add_argument("--base-url", default=None)
+    p_record.set_defaults(func=cmd_eval_record)
 
     return parser
 
