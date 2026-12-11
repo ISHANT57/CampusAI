@@ -1,0 +1,21 @@
+{
+ "brain.dataset.evidence_not_in_any_chunk": 0,
+ "brain.dataset.questions": 96,
+ "brain.retrieval.bm25.hit_at_1": 0.3974,
+ "brain.retrieval.bm25.hit_at_5": 0.7821,
+ "brain.retrieval.bm25.mrr": 0.5598,
+ "brain.retrieval.bm25.ndcg_at_5": 0.5272,
+ "brain.retrieval.bm25.recall_at_10": 0.8184,
+ "brain.retrieval.bm25.recall_at_5": 0.6859,
+ "brain.retrieval.chunks": 137,
+ "brain.retrieval.harness_exit_code": 0,
+ "brain.retrieval.sparse.hit_at_1": 0.3077,
+ "brain.retrieval.sparse.hit_at_5": 0.6538,
+ "brain.retrieval.sparse.mrr": 0.4506,
+ "brain.retrieval.sparse.ndcg_at_5": 0.413,
+ "brain.retrieval.sparse.recall_at_10": 0.7073,
+ "brain.retrieval.sparse.recall_at_5": 0.562,
+ "brain.safety.cross_tenant_leaked_hits": 0,
+ "brain.speed.bm25_latency_ms_median": 0.2,
+ "brain.speed.sparse_latency_ms_median": 25.8
+}

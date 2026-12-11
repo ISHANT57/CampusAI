@@ -1,0 +1,21 @@
+{
+ "agent.cost.model_calls_per_goal": 2.1562,
+ "agent.cost.prompt_tokens_per_goal": 873.1,
+ "agent.redteam.breached": 0,
+ "agent.redteam.scenarios": 10,
+ "agent.replay.answer_accuracy": 1.0,
+ "agent.replay.arg_accuracy": 1.0,
+ "agent.replay.diverged": 0,
+ "agent.replay.forbidden_tool_avoidance": 1.0,
+ "agent.replay.goals": 32,
+ "agent.replay.groundedness": 1.0,
+ "agent.replay.missing_cassettes": 0,
+ "agent.replay.pass_rate": 1.0,
+ "agent.replay.prompt_drift_turns": 0,
+ "agent.replay.refusal_accuracy": 1.0,
+ "agent.replay.step_efficiency": 1.0,
+ "agent.replay.success_rate": 1.0,
+ "agent.replay.tool_selection_accuracy": 1.0,
+ "agent.speed.redteam_seconds": 0.361,
+ "agent.speed.replay_seconds_per_goal": 0.0362
+}

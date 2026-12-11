@@ -2,10 +2,10 @@ name: CampusBrain CI
 
 on:
   pull_request:
-    paths: ["campusbrain/**", "libs/campusai-llm/**", ".dockerignore", ".github/workflows/campusbrain.yml"]
+    paths: ["campusbrain/**", "libs/campusai-llm/**", "eval/**", ".dockerignore", ".github/workflows/campusbrain.yml"]
   push:
     branches: [main]
-    paths: ["campusbrain/**", "libs/campusai-llm/**", ".dockerignore", ".github/workflows/campusbrain.yml"]
+    paths: ["campusbrain/**", "libs/campusai-llm/**", "eval/**", ".dockerignore", ".github/workflows/campusbrain.yml"]
 
 # A second push to the same PR cancels the first run -- CI feedback on a
 # superseded commit is wasted minutes on a free runner budget.
@@ -124,6 +124,20 @@ jobs:
         # Every test, integration tier included. A skip would hide a gap, so
         # -rs lists any that happen.
         run: pytest -q -rs tests
+
+      - name: Eval gate (retrieval quality, leaks, speed)
+        working-directory: campusbrain/backend
+        env:
+          DATABASE_URL: postgresql+psycopg2://campusbrain:campusbrain_ci@localhost:5432/campusbrain
+          JWT_SECRET_KEY: ci-only-not-a-real-secret-0123456789abcdef
+          STORAGE_ENDPOINT: http://localhost:5000
+          STORAGE_REGION: us-east-1
+          STORAGE_ACCESS_KEY: ci
+          STORAGE_SECRET_KEY: ci
+          QDRANT_HOST: localhost
+        # M-33: the retrieval harness on dev (sparse and BM25, no keys)
+        # against eval/baselines/brain.json.
+        run: python ../../eval/evalctl.py run --suite brain
 
   frontend:
     name: Frontend (types, build)

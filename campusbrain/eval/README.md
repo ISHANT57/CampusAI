@@ -78,13 +78,13 @@ One change at a time, scored against the baseline on `dev`; `heldout` is read on
 
 | run (2026-12-11) | split | answerable | MRR | Hit@1 | Hit@5 | Recall@5 | nDCG@5 | Recall@10 | leaks |
 |---|---|---|---|---|---|---|---|---|---|
-| sparse (baseline, re-run) | dev | 78 | 0.469 | 0.333 | 0.680 | 0.606 | 0.438 | 0.718 | 0 |
+| sparse (baseline, re-run) | dev | 78 | 0.451 | 0.308 | 0.654 | 0.562 | 0.413 | 0.707 | 0 |
 | **bm25** | dev | 78 | **0.560** | **0.397** | **0.782** | 0.686 | 0.527 | **0.818** | 0 |
 | bm25_parent_child | dev | 78 | 0.553 | 0.397 | 0.782 | **0.722** | **0.530** | 0.806 | 0 |
-| sparse (baseline, re-run) | held-out | 32 | 0.512 | 0.406 | 0.625 | 0.578 | 0.458 | 0.719 | 0 |
+| sparse (baseline, re-run) | held-out | 32 | 0.497 | 0.375 | 0.656 | 0.594 | 0.458 | 0.688 | 0 |
 | **bm25** | held-out | 32 | **0.620** | **0.500** | **0.781** | **0.703** | **0.565** | **0.813** | 0 |
 
-Reports: `results/2026-12-11-m14-*.json`. Same conditions as the M-13 baseline (137 chunks of 1000 characters with 200 overlap, local Postgres 16, no provider keys). The sparse baseline re-run differs slightly from 2026-12-08 (dev MRR 0.469 against 0.464): the keyword path has changed since, and the table compares runs from the same day.
+Reports: `results/2026-12-11-m14-*.json`. Same conditions as the M-13 baseline (137 chunks of 1000 characters with 200 overlap, local Postgres 16, no provider keys). **The sparse numbers were not repeatable before M-33.** `keyword_search` ordered by `ts_rank` alone, and Postgres returned tied chunks in whatever order the plan produced: two runs on the same corpus gave dev MRR 0.464 and 0.469. It now breaks ties on chunk id, and three runs in a row give identical numbers. The table above is from the deterministic version; the 2026-12-08 sparse rows in the Results section predate the fix. BM25 was always deterministic.
 
 **Why BM25 is not in production yet.** Answers are served by `hybrid` (RRF of dense and sparse, then the reranker), not by sparse alone. A better sparse leg only matters if it survives fusion, and the dense side can only be measured with the embedding key. The next step is the `hybrid` run with each sparse leg. Adopting BM25 also needs a design for keeping per-org term statistics current as documents change; for example, Postgres with corpus statistics, or a `pg_search`-style index.
 

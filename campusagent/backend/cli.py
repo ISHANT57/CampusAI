@@ -371,6 +371,16 @@ def cmd_compare_langgraph(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_eval_metrics(args: argparse.Namespace) -> int:
+    """M-33: the key-free suites as one flat JSON object, for eval/evalctl.py."""
+    import json
+
+    from app.eval.gate_metrics import agent_metrics
+
+    print(json.dumps(agent_metrics(), indent=1, sort_keys=True))
+    return 0
+
+
 def cmd_redteam(args: argparse.Namespace) -> int:
     """M-26: prompt-injection red-team. Offline by default: a scripted model
     that obeys every injection, so what is tested is the boundaries in code.
@@ -465,6 +475,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_record.add_argument("--api-key", default=None)
     p_record.add_argument("--base-url", default=None)
     p_record.set_defaults(func=cmd_eval_record)
+
+    p_metrics = sub.add_parser("eval-metrics", help="M-33: replay + red-team as flat JSON metrics (for the eval gate).")
+    p_metrics.set_defaults(func=cmd_eval_metrics)
 
     p_rt = sub.add_parser("redteam", help="M-26: prompt-injection red-team (offline unless --live).")
     p_rt.add_argument("--live", action="store_true", help="Use a real model instead of the scripted attacker.")

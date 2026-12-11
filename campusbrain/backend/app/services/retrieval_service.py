@@ -186,7 +186,11 @@ def keyword_search(db: Session, org_id: int, query: str, top_k: int = 5) -> list
             FROM chunks
             WHERE org_id = :org_id
               AND search_vector @@ to_tsquery('english', :q)
-            ORDER BY rank DESC
+            -- id breaks ties: without it Postgres returns equal ranks in
+            -- whatever order the plan produces, and the same query could
+            -- rank differently run to run (M-33: the eval gate needs
+            -- repeatable numbers).
+            ORDER BY rank DESC, id
             LIMIT :top_k
             """
         ),

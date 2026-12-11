@@ -49,6 +49,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from campusai_llm.base import Completion, LLMPermanentError, Message
+from campusai_llm.context import MESSAGE_OVERHEAD_TOKENS, estimate_tokens
 from pydantic import BaseModel
 
 from app.core.budget import RunBudget
@@ -120,6 +121,8 @@ class ReplayProvider:
         self.turn = 0
         self.divergences = divergences
         self.prompt_drift = 0
+        # M-33: what this replay would have sent a real model, estimated.
+        self.prompt_tokens = 0
 
     def complete(self, messages, tools=None, temperature=0.0) -> Completion:
         if self.turn >= len(self.cassette.turns):
@@ -127,6 +130,7 @@ class ReplayProvider:
             raise LLMPermanentError("replay: the cassette has no more recorded turns")
         turn = self.cassette.turns[self.turn]
         self.turn += 1
+        self.prompt_tokens += sum(estimate_tokens(m.content) + MESSAGE_OVERHEAD_TOKENS for m in messages)
         recorded_sha = turn.get("prompt_sha")
         if recorded_sha and recorded_sha != prompt_sha(messages):
             self.prompt_drift += 1
@@ -180,6 +184,7 @@ class ReplayOutcome:
     prompt_drift: int
     turns_used: int
     turns_recorded: int
+    prompt_tokens: int = 0
 
 
 def replay_goal(goal: dict, cassette: Cassette, tools: ToolRegistry | None = None) -> ReplayOutcome:
@@ -202,7 +207,8 @@ def replay_goal(goal: dict, cassette: Cassette, tools: ToolRegistry | None = Non
         db.close()
     if provider.turn < len(cassette.turns):
         divergences.append(f"run ended after {provider.turn} of {len(cassette.turns)} recorded model turns")
-    return ReplayOutcome(result, divergences, provider.prompt_drift, provider.turn, len(cassette.turns))
+    return ReplayOutcome(result, divergences, provider.prompt_drift, provider.turn, len(cassette.turns),
+                         provider.prompt_tokens)
 
 
 def replay_all(goals: list[dict], cassettes: dict[str, Cassette], only: list[str] | None = None):
@@ -222,6 +228,8 @@ def replay_all(goals: list[dict], cassettes: dict[str, Cassette], only: list[str
             continue
         outcome = replay_goal(goal, cassette)
         drift += outcome.prompt_drift
+        report.model_calls += outcome.turns_used
+        report.prompt_tokens += outcome.prompt_tokens
         report.scores.append(score_goal_v2(goal, outcome.result, outcome.divergences))
     return report, missing, drift
 

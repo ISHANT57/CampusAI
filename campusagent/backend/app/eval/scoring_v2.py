@@ -265,6 +265,10 @@ def _mean(values: list) -> float | None:
 class ReportV2:
     scores: list[GoalScoreV2] = field(default_factory=list)
     source: str = ""          # "reference", "recorded:<model>", or "live:<model>"
+    # M-33, filled by replay_all: model calls made, and the prompt tokens they
+    # would have cost (estimated; a replay sends nothing).
+    model_calls: int = 0
+    prompt_tokens: int = 0
 
     def as_dict(self) -> dict:
         s = self.scores

@@ -3,9 +3,9 @@ name: CampusAgent CI
 on:
   push:
     branches: [main]
-    paths: ["campusagent/**", "libs/campusai-llm/**", ".dockerignore", ".github/workflows/campusagent.yml"]
+    paths: ["campusagent/**", "libs/campusai-llm/**", "eval/**", ".dockerignore", ".github/workflows/campusagent.yml"]
   pull_request:
-    paths: ["campusagent/**", "libs/campusai-llm/**", ".dockerignore", ".github/workflows/campusagent.yml"]
+    paths: ["campusagent/**", "libs/campusai-llm/**", "eval/**", ".dockerignore", ".github/workflows/campusagent.yml"]
 
 jobs:
   # The shared provider library (M-27). Its own lint, types and tests, on the
@@ -97,6 +97,14 @@ jobs:
 
       - name: Test (pytest)
         run: pytest -q
+
+      - name: Eval gate tests
+        run: pytest -q -p no:cacheprovider ../../eval/tests
+
+      - name: Eval gate (quality, safety, cost, speed)
+        # M-33: replay + red-team against eval/baselines/agent.json. Fails on
+        # any regression; the table lands in the job summary.
+        run: python ../../eval/evalctl.py run --suite agent
 
       - name: Dependency scan (pip-audit)
         # Report-only: this surfaces known CVEs in pinned deps (currently:
