@@ -88,12 +88,15 @@ def build_provider(
     timeout: float = 90.0,
     max_output_tokens: int = 1024,
     allow_loopback: bool = False,
+    allow_private: bool = False,
 ) -> LLMProvider:
     """A working adapter for catalogue entry `name`.
 
     `allow_loopback` is the caller's policy decision (local Ollama in
-    development); it only takes effect for entries that declare
-    `requires_loopback`.
+    development); `allow_private` (M-32) extends it to the deployment's own
+    private network, for an operator-configured model server. Both only take
+    effect for entries that declare `requires_loopback` (local servers), and
+    a caller must never set either from user input.
     """
     entry = provider_entry(name)
 
@@ -107,10 +110,12 @@ def build_provider(
 
     # SSRF guard. A custom base URL means a server-side request to a URL the
     # user chose: see url_guard for why that is the sharpest risk here.
-    loopback = bool(entry.get("requires_loopback", False) and allow_loopback)
+    local = bool(entry.get("requires_loopback", False))
+    loopback = local and allow_loopback
+    private = local and allow_private
     if base_url or entry.get("allows_custom_base_url"):
         try:
-            validate_provider_url(resolved_base, allow_loopback=loopback)
+            validate_provider_url(resolved_base, allow_loopback=loopback, allow_private=private)
         except UnsafeProviderURL as e:
             raise ProviderConfigError(str(e), reason="unsafe_base_url") from e
 
@@ -125,7 +130,7 @@ def build_provider(
         return OpenAICompatibleProvider(
             name=name, base_url=resolved_base, model=resolved_model, api_key=api_key,
             auth=entry.get("auth", "bearer"), timeout=timeout,
-            max_output_tokens=max_output_tokens, allow_loopback=loopback,
+            max_output_tokens=max_output_tokens, allow_loopback=loopback, allow_private=private,
         )
     if adapter == "anthropic":
         return AnthropicProvider(api_key=api_key, model=resolved_model, timeout=timeout,

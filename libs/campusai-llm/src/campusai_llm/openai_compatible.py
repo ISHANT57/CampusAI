@@ -84,6 +84,7 @@ class OpenAICompatibleProvider:
         max_output_tokens: int = 1024,
         extra_headers: dict[str, str] | None = None,
         allow_loopback: bool = False,
+        allow_private: bool = False,
     ):
         self.name = name
         self.model = model
@@ -97,7 +98,7 @@ class OpenAICompatibleProvider:
         # Pinned (core/net_guard.py): base_url can be user-supplied, and the
         # SSRF check in url_guard is only true if the connection dials the
         # address that was checked -- not a second, rebound DNS answer.
-        self._client = pinned_client(timeout=timeout, allow_loopback=allow_loopback)
+        self._client = pinned_client(timeout=timeout, allow_loopback=allow_loopback, allow_private=allow_private)
 
     # -- request ------------------------------------------------------------
 

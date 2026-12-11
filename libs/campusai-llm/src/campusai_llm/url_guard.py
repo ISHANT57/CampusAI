@@ -30,7 +30,7 @@ class UnsafeProviderURL(ValueError):
     """The base URL points somewhere a server-side client must not go."""
 
 
-def validate_provider_url(url: str, *, allow_loopback: bool = False) -> str:
+def validate_provider_url(url: str, *, allow_loopback: bool = False, allow_private: bool = False) -> str:
     """Reject any base URL that resolves outside the public internet.
 
     `allow_loopback` exists for exactly one reason: Ollama is MEANT to be
@@ -38,6 +38,10 @@ def validate_provider_url(url: str, *, allow_loopback: bool = False) -> str:
     hole in the check — and it is only ever safe when the app runs on the same
     machine as the user. In a hosted deployment there is no user machine, so
     BYOK_ALLOW_LOOPBACK must stay false in production.
+
+    `allow_private` (M-32) is for an OPERATOR-configured local model server on
+    the deployment's own private network (Ollama as a compose service). It is
+    never derived from user input: a URL a user typed gets public-only.
     """
     parsed = urlparse(url)
 
@@ -51,7 +55,7 @@ def validate_provider_url(url: str, *, allow_loopback: bool = False) -> str:
     # The connection itself is pinned to checked addresses by the provider's
     # client (core/net_guard.py); this check is the early, readable refusal.
     try:
-        resolve_public(parsed.hostname, allow_loopback=allow_loopback)
+        resolve_public(parsed.hostname, allow_loopback=allow_loopback, allow_private=allow_private)
     except NonPublicAddress as e:
         raise UnsafeProviderURL(
             f"{e} Provider endpoints must be reachable on the public internet."

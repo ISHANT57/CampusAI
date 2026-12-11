@@ -109,16 +109,22 @@ def build_provider(
     api_key: str = "",
     model: str | None = None,
     base_url: str | None = None,
+    hosted: bool = False,
 ) -> LLMProvider:
     """The bare adapter for a catalogue entry, with this deployment's
     timeouts and loopback policy. No retries: the connection test uses this
-    directly so a person sees the provider's real answer at once."""
+    directly so a person sees the provider's real answer at once.
+
+    `hosted` (M-32): the operator's own model configuration, never a user's.
+    Only then may HOSTED_ALLOW_PRIVATE open the private network (a local
+    model server as a compose service)."""
     settings = get_settings()
+    private = hosted and settings.hosted_allow_private
     try:
         return _lib.build_provider(
-            name, api_key=api_key, model=model, base_url=base_url,
+            name, api_key=api_key, model=model, base_url=base_url or None,
             timeout=settings.llm_timeout, max_output_tokens=settings.llm_max_output_tokens,
-            allow_loopback=settings.byok_allow_loopback,
+            allow_loopback=settings.byok_allow_loopback or private, allow_private=private,
         )
     except _lib.ProviderConfigError as e:
         raise NoProviderAvailable(str(e), reason=e.reason) from e
@@ -146,8 +152,8 @@ def resilient(provider: LLMProvider, name: str, model: str, *, api_key: str,
     )
 
 
-def hosted_circuit_open(name: str, model: str, api_key: str) -> bool:
-    breaker = BREAKERS.peek(breaker_key(name, model, api_key=api_key))
+def hosted_circuit_open(name: str, model: str, api_key: str, base_url: str = "") -> bool:
+    breaker = BREAKERS.peek(breaker_key(name, model, base_url=base_url, api_key=api_key))
     return breaker is not None and breaker.is_open()
 
 
@@ -156,23 +162,31 @@ def breaker_report() -> list[dict]:
     circuits are never listed: they belong to individual users."""
     settings = get_settings()
     report = []
-    for name, model, key in _hosted_models(settings):
-        breaker = BREAKERS.peek(breaker_key(name, model, api_key=key))
+    for name, model, key, base_url in _hosted_models(settings):
+        breaker = BREAKERS.peek(breaker_key(name, model, base_url=base_url, api_key=key))
         report.append({"provider": name, "model": model,
                        "circuit": breaker.state.value if breaker else "closed"})
     return report
 
 
-def _hosted_models(settings) -> list[tuple[str, str, str]]:
+def _hosted_models(settings) -> list[tuple[str, str, str, str]]:
+    """(provider, model, key, base_url) of the configured hosted models,
+    primary first. A model whose catalogue entry needs a key and has none is
+    left out; a local server (Ollama, M-32) needs none."""
     models = []
-    for name, model, key in ((settings.hosted_provider, settings.hosted_model, settings.hosted_api_key),
-                             (settings.hosted_fallback_provider, settings.hosted_fallback_model,
-                              settings.hosted_fallback_api_key)):
-        if name and key:
-            try:
-                models.append((name, model or _lib.provider_entry(name)["default_model"], key))
-            except _lib.ProviderConfigError:
-                continue
+    for name, model, key, base_url in (
+            (settings.hosted_provider, settings.hosted_model, settings.hosted_api_key, settings.hosted_base_url),
+            (settings.hosted_fallback_provider, settings.hosted_fallback_model,
+             settings.hosted_fallback_api_key, settings.hosted_fallback_base_url)):
+        if not name:
+            continue
+        try:
+            entry = _lib.provider_entry(name)
+        except _lib.ProviderConfigError:
+            continue
+        if entry.get("requires_key") and not key:
+            continue
+        models.append((name, model or entry["default_model"], key, base_url))
     return models
 
 
@@ -222,7 +236,8 @@ def resolve(context: RunContext, quota_check=None) -> ResolvedProvider:
             if denial:
                 raise NoProviderAvailable(denial, reason="trial_exhausted")
 
-        if not settings.hosted_api_key:
+        hosted = _hosted_models(settings)
+        if not hosted:
             raise NoProviderAvailable(
                 "The hosted trial is not configured on this deployment. "
                 "Connect your own provider to continue.",
@@ -231,19 +246,17 @@ def resolve(context: RunContext, quota_check=None) -> ResolvedProvider:
 
         # Primary, or the fallback when the primary's circuit is open (M-27).
         # Chosen once, here: the whole run uses the model it started on.
-        hosted = _hosted_models(settings)
-        name, model, key = hosted[0] if hosted else (
-            settings.hosted_provider, settings.hosted_model, settings.hosted_api_key)
+        name, model, key, base_url = hosted[0]
         fallback = ""
-        if len(hosted) > 1 and hosted_circuit_open(name, model, key):
-            name, model, key = hosted[1]
+        if len(hosted) > 1 and hosted_circuit_open(name, model, key, base_url):
+            name, model, key, base_url = hosted[1]
             fallback = " (fallback)"
-        provider = build_provider(name, api_key=key, model=model or None)
+        provider = build_provider(name, api_key=key, model=model or None, base_url=base_url, hosted=True)
         entry = provider_entry(name)
         model = model or entry["default_model"]
         price = _hosted_price(settings, model) if not fallback else price_for(name, model)
         return ResolvedProvider(
-            provider=resilient(provider, name, model, api_key=key, price=price),
+            provider=resilient(provider, name, model, api_key=key, base_url=base_url, price=price),
             mode=Mode.TRIAL,
             # The reduced budget is attached HERE, not chosen by the loop.
             # The loop must not know it is running a trial.

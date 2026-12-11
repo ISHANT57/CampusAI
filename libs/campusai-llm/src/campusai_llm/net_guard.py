@@ -42,18 +42,26 @@ class NonPublicAddress(httpcore.ConnectError):
     """
 
 
-def _allowed(ip: ipaddress.IPv4Address | ipaddress.IPv6Address, allow_loopback: bool) -> bool:
+def _allowed(ip: ipaddress.IPv4Address | ipaddress.IPv6Address, allow_loopback: bool,
+             allow_private: bool = False) -> bool:
     # is_global is False for private, loopback, link-local, multicast, reserved
     # and unspecified ranges: an allow-list, not a deny-list that misses one.
-    if allow_loopback and ip.is_loopback:
+    if (allow_loopback or allow_private) and ip.is_loopback:
         return True
     # An IPv4-mapped IPv6 address (::ffff:10.0.0.1) is judged as the IPv4 it is.
     if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        return _allowed(ip.ipv4_mapped, allow_loopback)
+        return _allowed(ip.ipv4_mapped, allow_loopback, allow_private)
+    # allow_private (M-32): an OPERATOR-configured model server on the same
+    # private network (Ollama as a compose service). Never link-local: that
+    # range holds the cloud metadata endpoint (169.254.169.254), which no
+    # model server lives on.
+    if allow_private and ip.is_private and not (ip.is_link_local or ip.is_unspecified or ip.is_multicast):
+        return True
     return ip.is_global
 
 
-def resolve_public(host: str, port: int | None = None, *, allow_loopback: bool = False) -> list[str]:
+def resolve_public(host: str, port: int | None = None, *, allow_loopback: bool = False,
+                   allow_private: bool = False) -> list[str]:
     """Resolve `host` and return its addresses, refusing if ANY is non-public.
 
     All, not any: a name with one public and one private record must not be
@@ -68,7 +76,7 @@ def resolve_public(host: str, port: int | None = None, *, allow_loopback: bool =
     for info in infos:
         addr = str(info[4][0])
         ip = ipaddress.ip_address(addr.split("%", 1)[0])  # drop an IPv6 zone id
-        if not _allowed(ip, allow_loopback):
+        if not _allowed(ip, allow_loopback, allow_private):
             raise NonPublicAddress(
                 f"{host} resolves to the non-public address {ip}, which will not be contacted."
             )
@@ -82,8 +90,9 @@ def resolve_public(host: str, port: int | None = None, *, allow_loopback: bool =
 class PinnedBackend(httpcore.SyncBackend):
     """httpcore network backend that dials only validated public addresses."""
 
-    def __init__(self, *, allow_loopback: bool = False) -> None:
+    def __init__(self, *, allow_loopback: bool = False, allow_private: bool = False) -> None:
         self.allow_loopback = allow_loopback
+        self.allow_private = allow_private
 
     def connect_tcp(
         self,
@@ -93,7 +102,8 @@ class PinnedBackend(httpcore.SyncBackend):
         local_address: str | None = None,
         socket_options: Iterable[Any] | None = None,
     ) -> httpcore.NetworkStream:
-        addresses = resolve_public(host, port, allow_loopback=self.allow_loopback)
+        addresses = resolve_public(host, port, allow_loopback=self.allow_loopback,
+                                   allow_private=self.allow_private)
         last: Exception | None = None
         for address in addresses:
             try:
@@ -110,7 +120,8 @@ class PinnedBackend(httpcore.SyncBackend):
         raise NonPublicAddress("Unix sockets are not allowed.")
 
 
-def pinned_client(*, timeout: float, allow_loopback: bool = False, **kwargs: Any) -> httpx.Client:
+def pinned_client(*, timeout: float, allow_loopback: bool = False, allow_private: bool = False,
+                  **kwargs: Any) -> httpx.Client:
     """An httpx.Client whose every connection goes through PinnedBackend.
 
     trust_env=False: an HTTP(S)_PROXY in the environment would make httpx dial
@@ -123,7 +134,7 @@ def pinned_client(*, timeout: float, allow_loopback: bool = False, **kwargs: Any
     # upgrade that renames it fails loudly at construction, not silently.
     pool = transport._pool
     assert hasattr(pool, "_network_backend"), "httpx/httpcore internals changed"
-    pool._network_backend = PinnedBackend(allow_loopback=allow_loopback)
+    pool._network_backend = PinnedBackend(allow_loopback=allow_loopback, allow_private=allow_private)
     return httpx.Client(timeout=timeout, transport=transport, trust_env=False, **kwargs)
 
 

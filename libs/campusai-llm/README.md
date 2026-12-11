@@ -11,6 +11,7 @@ CampusAI's provider layer, shared by CampusAgent (since M-27) and CampusBrain
 | `url_guard`, `net_guard` | SSRF: string checks for user-chosen base URLs, and connections pinned to the address that was checked (no DNS rebinding) |
 | `resilience` | `classify`, `RetryPolicy` (backoff with jitter, honours Retry-After up to a cap), `CircuitBreaker` + `BreakerRegistry` (keyed by credential fingerprint), `ResilientProvider`, `FallbackProvider`. Both wrappers stream too, and retry or fail over only before the first chunk |
 | `context` | Context engineering (M-29), no model calls: `estimate_tokens` (errs high, more for non-ASCII), `dedup_passages` (5-word shingle containment, best-ranked copy kept), `compress_text` (head and tail with a note), `fit_history` (newest turns whole, older folded into a summary; a model summariser is opt-in), `compose` (sections within a token budget; list items dropped from the end, optional sections next; version = name/n+fingerprint of the fixed wording) |
+| `bench` | Inference benchmark (M-32) for any streaming provider: time to first token, latency p50/p95, decode tokens/s, throughput at each concurrency level, errors, and a tool-calling check, with the hardware it detected. `python -m campusai_llm.bench --help` |
 | `cost` | `Price` (USD per million tokens; unknown is `None`, never zero), `CostMeter` (totals per provider and model, thread-safe) |
 
 ```python
