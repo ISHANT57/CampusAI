@@ -1,0 +1,6 @@
+# Experiments only (app/experiments): NOT installed in the Docker image.
+# Pulled in by requirements-dev.txt, so CI and local dev run the comparison
+# tests. M-22: LangGraph version of the agent, for a head-to-head with the
+# hand-written loop. Installs without changing any pin in requirements.txt
+# (checked with `pip install --dry-run` and `pip check`, 2026-12-11).
+langgraph==1.3.2
