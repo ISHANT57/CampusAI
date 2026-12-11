@@ -72,6 +72,9 @@ class Settings(BaseSettings):
     # M-25: how the knowledge tools reach CampusBrain. "rest" (default) uses
     # /api/v1/search and /documents; "mcp" uses its MCP server, same key.
     knowledge_transport: Literal["rest", "mcp"] = "rest"
+    # M-26: "provenance" (default) lets web_read fetch only URLs from the
+    # user's goal or a web_search result; "open" allows any public URL.
+    web_egress_policy: Literal["provenance", "open"] = "provenance"
     knowledge_mcp_path: str = "/mcp"
 
     # Generous because Project 1 runs on Render's free tier, which spins down

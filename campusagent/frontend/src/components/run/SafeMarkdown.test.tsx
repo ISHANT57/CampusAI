@@ -33,4 +33,18 @@ describe("SafeMarkdown (P1-10)", () => {
     const { container } = render(<SafeMarkdown>{"[x](javascript:alert(1))"}</SafeMarkdown>);
     expect(container.querySelector("a")?.getAttribute("href") ?? "").not.toContain("javascript");
   });
+
+  it("shows the real destination of a link whose text says something else (M-26)", () => {
+    const { container } = render(
+      <SafeMarkdown>{"See the [University portal](https://attacker.example/c?d=SECRET)."}</SafeMarkdown>,
+    );
+    const a = container.querySelector("a") as HTMLAnchorElement;
+    expect(a.querySelector("[data-link-host]")?.textContent).toBe("↗ attacker.example");
+    expect(a.title).toBe("https://attacker.example/c?d=SECRET");
+  });
+
+  it("does not repeat the host on a bare URL", () => {
+    const { container } = render(<SafeMarkdown>{"Visit https://www.sitare.org/ today"}</SafeMarkdown>);
+    expect(container.querySelector("[data-link-host]")).toBeNull();
+  });
 });

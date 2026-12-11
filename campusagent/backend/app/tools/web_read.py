@@ -22,9 +22,10 @@ Both are mitigated, neither is solved:
   - Response size is capped during streaming, not after, so a multi-gigabyte
     body cannot exhaust memory before the check runs.
 
-The real containment is that every tool in this agent is READ-ONLY. Injection
-can produce a wrong answer; it cannot produce a wrong action. That property is
-what must hold before any effectful tool ships (M38, gated on M43).
+Read-only is NOT containment on its own: a fetch is itself an action, and a
+URL can carry data out in its query string. So the loop only lets web_read
+fetch a URL from the user's goal or a web_search result (agent/egress.py,
+M-26); anything an injected page or document asks it to fetch is refused.
 """
 
 from __future__ import annotations

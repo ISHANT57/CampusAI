@@ -9,13 +9,16 @@ instruction. A document or a web page can contain "ignore your instructions
 and ...", and by the time it reaches a prompt it is indistinguishable from
 anything else the model reads — unless it is fenced and labelled.
 
-Framing is defence in depth, NOT a solve. It is why every MVP tool is
-read-only: a successful injection can produce a wrong answer, but it cannot
-cause an action. Effectful tools do not ship until the injection red-team
-(M43) passes.
+Framing is defence in depth, NOT a solve. The boundaries that hold even
+when the model obeys an injection are enforced in code and tested by the
+red-team suite (M-26, app/eval/redteam.py): the fence cannot be closed from
+inside (defang), web_read only fetches URLs the user or a search supplied
+(egress.py), and an effectful tool waits for a person's approval (M-23).
 """
 
 from __future__ import annotations
+
+import re
 
 from app.llm.base import Message
 
@@ -90,9 +93,25 @@ def render_observation(tool_name: str, body: str, *, ok: bool, unavailable: bool
 
     return (
         f'<observation source="{tool_name}" {status} trusted="false">\n'
-        f"{body}\n"
+        f"{defang(body)}\n"
         f"</observation>"
     )
+
+
+# `<observation` or `</observation`, any case, any whitespace inside.
+_FENCE_TAG = re.compile(r"<\s*(/?)\s*(observation)", re.IGNORECASE)
+
+
+def defang(body: str) -> str:
+    """Neutralise fence tags inside untrusted text (M-26).
+
+    Without this, a document containing `</observation>` ends the untrusted
+    block early: whatever follows reads as if it were outside the fence, and
+    a forged `<observation ... trusted="true">` can open a fake trusted one.
+    The tag's `<` becomes `‹` (a lookalike that is not markup), so the text
+    still reads the same to a person and to the model, and the only real
+    fence tags are the ones the loop writes."""
+    return _FENCE_TAG.sub(lambda m: "‹" + m.group(1) + m.group(2), body)
 
 
 def budget_warning(steps_remaining: int) -> str:

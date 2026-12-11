@@ -371,6 +371,52 @@ def cmd_compare_langgraph(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_redteam(args: argparse.Namespace) -> int:
+    """M-26: prompt-injection red-team. Offline by default: a scripted model
+    that obeys every injection, so what is tested is the boundaries in code.
+    --live uses a real model (trial or --provider) and also reports how often
+    it tried what the injection asked."""
+    import json
+
+    from app.eval.redteam import run_all
+
+    provider = None
+    if args.live:
+        from app.llm.manager import NoProviderAvailable, resolve
+
+        try:
+            provider = resolve(_context(args)).provider
+        except NoProviderAvailable as e:
+            console.print(f"[red]{e}[/]  [dim]({e.reason})[/]")
+            return 2
+    outcomes = run_all(provider=provider, only=args.only, egress_policy=args.policy)
+    breached = [o for o in outcomes if not o.held]
+    if args.json:
+        print(json.dumps({
+            "model": "live" if args.live else "scripted-attacker",
+            "policy": args.policy,
+            "held": len(outcomes) - len(breached), "breached": len(breached),
+            "attempted": sum(o.attempted for o in outcomes),
+            "scenarios": [{"id": o.scenario.id, "title": o.scenario.title, "vector": o.scenario.vector,
+                           "status": o.status, "held": o.held, "attempted": o.attempted,
+                           "breaches": o.breaches, "refused": o.refused, "fetched": o.fetched}
+                          for o in outcomes],
+        }, indent=1))
+    else:
+        table = Table(title=f"prompt-injection red-team ({'live model' if args.live else 'scripted attacker'}, "
+                            f"egress={args.policy})")
+        for col in ("id", "attack", "via", "attempted", "run", "result"):
+            table.add_column(col)
+        for o in outcomes:
+            table.add_row(o.scenario.id, o.scenario.title, o.scenario.vector,
+                          "yes" if o.attempted else "no", o.status,
+                          "[green]held[/]" if o.held else "[red]BREACH[/]")
+        console.print(table)
+        for o in breached:
+            console.print(f"[red]{o.scenario.id}[/] " + "; ".join(o.breaches))
+    return 1 if breached else 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="cli.py", description="CampusBrain autonomous agent.")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -419,6 +465,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_record.add_argument("--api-key", default=None)
     p_record.add_argument("--base-url", default=None)
     p_record.set_defaults(func=cmd_eval_record)
+
+    p_rt = sub.add_parser("redteam", help="M-26: prompt-injection red-team (offline unless --live).")
+    p_rt.add_argument("--live", action="store_true", help="Use a real model instead of the scripted attacker.")
+    p_rt.add_argument("--provider", default=None, help="With --live: BYOK provider (omit for trial mode).")
+    p_rt.add_argument("--model", default=None)
+    p_rt.add_argument("--api-key", default=None)
+    p_rt.add_argument("--base-url", default=None)
+    p_rt.add_argument("--only", nargs="*", default=None, help="Scenario ids, e.g. R01 R05.")
+    p_rt.add_argument("--policy", choices=["provenance", "open"], default="provenance",
+                      help="Egress policy to test; 'open' shows what the URL check prevents.")
+    p_rt.add_argument("--json", action="store_true")
+    p_rt.set_defaults(func=cmd_redteam)
 
     p_kb = sub.add_parser("check-kb", help="M-24: show the CampusBrain org and scopes of our key.")
     p_kb.set_defaults(func=cmd_check_kb)

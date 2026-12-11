@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 
 from app.agent import prompts
 from app.agent.context import compact
+from app.agent.egress import UrlProvenance
 from app.agent.reflection import FAILURE_STREAK, FAILURES, UNCITED, failure_note, is_uncited, uncited_note
 from app.agent.selector import Outcome, next_action
 from app.core.budget import BudgetState, RunBudget
@@ -74,6 +75,9 @@ class Orchestration:
     max_reflections: int = 1
     context_max_chars: int = 24_000
     context_keep_recent: int = 2
+    # M-26: "provenance" lets web_read fetch only URLs from the goal or a
+    # web_search result; "open" turns the check off (egress.py).
+    egress_policy: str = "provenance"
 
     @classmethod
     def from_settings(cls) -> Orchestration:
@@ -85,6 +89,7 @@ class Orchestration:
             max_reflections=s.max_reflections,
             context_max_chars=s.context_max_chars,
             context_keep_recent=s.context_keep_recent,
+            egress_policy=s.web_egress_policy,
         )
 
 
@@ -192,13 +197,15 @@ def execute_run(
     reflections = 0
     tools_used: set[str] = set()
     failure_streak: list[tuple[str, str]] = []
+    # Which URLs this run may fetch (M-26): the goal's, then search results'.
+    provenance = UrlProvenance.for_goal(goal, enabled=orchestration.egress_policy != "open")
 
     # Resuming (M-18): a run that was interrupted (deploy, crash) and claimed
     # again already has a trace. Rebuild the transcript and the budget from it
     # and carry on, rather than starting the goal over.
     prior = repo.steps(run.id)
     if prior:
-        restored = _restore(prior, messages, budget, run)
+        restored = _restore(prior, messages, budget, run, provenance)
         observations, reflections, tools_used = (
             restored.observations, restored.reflections, restored.tools_used,
         )
@@ -399,13 +406,20 @@ def execute_run(
             emit("awaiting_approval", {"tool": calls[0].name, "arguments": calls[0].arguments})
             return _result(repo, run, budget, RunStatus.AWAITING_APPROVAL, None, None)
 
-        # Per-tool ceilings (M-17) apply call by call, inside a batch too.
-        permitted = []
+        # Egress (M-26), then per-tool ceilings (M-17), call by call, inside a
+        # batch too. A refused call is not run and does not use the ceiling.
+        refusals: list[str | None] = []
         for call in calls:
-            allowed = budget.tool_call_allowed(call.name)
-            if allowed:
+            refusal = provenance.refusal(call.name, call.arguments)
+            if refusal is None and budget.tool_call_allowed(call.name):
                 budget.record_tool_call(call.name)
-            permitted.append(allowed)
+            elif refusal is None:
+                # Refused, not crashed: the model reads this as an observation
+                # and can answer from what it has or use another tool (M-17).
+                refusal = (f"{call.name} has already been called {budget.max_calls_per_tool} times in "
+                           "this run, which is its limit. Answer from what you have, or use a different tool.")
+            refusals.append(refusal)
+        permitted = [r is None for r in refusals]
 
         # The first call is recorded before anything runs, so a live trace
         # shows it in flight. The rest are written next to their results, so
@@ -415,13 +429,8 @@ def execute_run(
             [(c.name, c.arguments) for c, ok in zip(calls, permitted, strict=True) if ok]
         ))
         results = [
-            next(ran) if ok else ToolResult.failure(
-                # Refused, not crashed: the model reads this as an observation
-                # and can answer from what it has or use another tool (M-17).
-                f"{call.name} has already been called {budget.max_calls_per_tool} times in "
-                "this run, which is its limit. Answer from what you have, or use a different tool."
-            )
-            for call, ok in zip(calls, permitted, strict=True)
+            next(ran) if refusal is None else ToolResult.failure(refusal, refused=True)
+            for refusal in refusals
         ]
 
         for i, (call, result) in enumerate(zip(calls, results, strict=True)):
@@ -439,6 +448,7 @@ def execute_run(
                 "summary": _summarise(result),
             })
             observations += 1
+            provenance.learn(call.name, result.ok, result.data)
             if result.ok:
                 tools_used.add(call.name)
                 failure_streak.clear()
@@ -487,7 +497,8 @@ class _Restored:
     awaiting: tuple[Step, Step | None, str | None] | None = None
 
 
-def _restore(steps: list[Step], messages: list[Message], budget: RunBudget, run: Run) -> _Restored:
+def _restore(steps: list[Step], messages: list[Message], budget: RunBudget, run: Run,
+             provenance: UrlProvenance | None = None) -> _Restored:
     """Rebuild a resumed run's transcript and budget from its stored steps.
     Mutates `messages` and `budget`.
 
@@ -549,8 +560,11 @@ def _restore(steps: list[Step], messages: list[Message], budget: RunBudget, run:
                     name, _render_result(result), ok=result.ok, unavailable=result.unavailable
                 ),
             ))
-            budget.record_tool_call(name)
+            if not (result.meta or {}).get("refused"):
+                budget.record_tool_call(name)
             state.observations += 1
+            if provenance is not None:
+                provenance.learn(name, result.ok, result.data)
             if result.ok:
                 state.tools_used.add(name)
             if state.awaiting is not None and state.awaiting[0] is call:
