@@ -24,6 +24,8 @@ Without it, it is a refactor of the agent loop.
 
 from __future__ import annotations
 
+import json
+from collections.abc import Iterable, Iterator
 from typing import Any, Literal, Protocol, runtime_checkable
 
 from pydantic import BaseModel, Field
@@ -103,6 +105,15 @@ class Completion(BaseModel):
         return self.tool_calls[0] if self.tool_calls else None
 
 
+class StreamChunk(BaseModel):
+    """One piece of a streamed answer. Text chunks carry no usage; the last
+    chunk has empty text and the request's usage, when the provider sent it
+    (both Gemini and OpenAI-style APIs report usage once, at the end)."""
+
+    text: str = ""
+    usage: Usage | None = None
+
+
 # --- Errors ---------------------------------------------------------------
 #
 # The transient/permanent split is not tidiness. M0/F2 found two 429s that
@@ -177,6 +188,24 @@ def retry_after_seconds(response: Any) -> float | None:
     return None
 
 
+def iter_sse_data(lines: Iterable[str], *, provider: str, model: str) -> Iterator[dict[str, Any]]:
+    """The JSON payloads of a Server-Sent Events stream: each `data: ...`
+    line, skipping blank separators, comments and OpenAI's `data: [DONE]`."""
+    for line in lines:
+        if not line.startswith("data:"):
+            continue
+        data = line[5:].strip()
+        if not data or data == "[DONE]":
+            continue
+        try:
+            payload = json.loads(data)
+        except json.JSONDecodeError as e:
+            raise LLMTransientError(f"{provider} sent a malformed stream event", provider=provider,
+                                    model=model) from e
+        if isinstance(payload, dict):
+            yield payload
+
+
 def parse_json_response(response: Any, *, provider: str, model: str) -> dict[str, Any]:
     """The shared last step of every adapter's success path: a 200 whose body
     is not valid JSON.
@@ -240,3 +269,20 @@ class LLMProvider(Protocol):
         not.
         """
         ...
+
+
+@runtime_checkable
+class StreamingProvider(Protocol):
+    """A provider that can also stream a plain text answer (no tools).
+
+    Errors are the same classes as complete(). A wrapper may retry or fail
+    over only BEFORE the first chunk: once text has reached the caller, a
+    restart would send the answer twice."""
+
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def model(self) -> str: ...
+
+    def stream(self, messages: list[Message], temperature: float = 0.0) -> Iterator[StreamChunk]: ...

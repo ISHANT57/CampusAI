@@ -6,10 +6,10 @@ CampusAI's provider layer, shared by CampusAgent (since M-27) and CampusBrain
 | Module | What it does |
 |---|---|
 | `base` | `LLMProvider` protocol, `Message`, `ToolSpec`, `Completion`, `Usage`, and the error classes every adapter raises: `LLMTransientError` (retry), `LLMPermanentError` (fail over or stop), `LLMParseError` (re-prompt). Errors carry `retry_after` when the provider sent one |
-| `gemini`, `openai_compatible`, `anthropic` | Adapters. Three wire formats cover every provider in the catalogue |
+| `gemini`, `openai_compatible`, `anthropic` | Adapters. Three wire formats cover every provider in the catalogue. Gemini and OpenAI-style also `stream()` a plain answer (`StreamChunk`s, usage on the last one; M-28) |
 | `catalogue` | `catalogue.json` (providers as data), `provider_entry`, `supports_tools`, `price_for`, `build_provider` |
 | `url_guard`, `net_guard` | SSRF: string checks for user-chosen base URLs, and connections pinned to the address that was checked (no DNS rebinding) |
-| `resilience` | `classify`, `RetryPolicy` (backoff with jitter, honours Retry-After up to a cap), `CircuitBreaker` + `BreakerRegistry` (keyed by credential fingerprint), `ResilientProvider`, `FallbackProvider` |
+| `resilience` | `classify`, `RetryPolicy` (backoff with jitter, honours Retry-After up to a cap), `CircuitBreaker` + `BreakerRegistry` (keyed by credential fingerprint), `ResilientProvider`, `FallbackProvider`. Both wrappers stream too, and retry or fail over only before the first chunk |
 | `cost` | `Price` (USD per million tokens; unknown is `None`, never zero), `CostMeter` (totals per provider and model, thread-safe) |
 
 ```python

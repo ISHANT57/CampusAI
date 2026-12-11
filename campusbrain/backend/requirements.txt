@@ -5,6 +5,9 @@ sqlalchemy==2.0.35
 alembic==1.13.3
 psycopg2-binary==2.9.9
 pydantic-settings==2.5.2
+# Answer generation runs on the shared provider library (M-28), installed from
+# libs/campusai-llm next to this file by the Dockerfile and CI, not from an
+# index. Locally, from the repo root:  pip install -e libs/campusai-llm
 bcrypt==4.2.0
 PyJWT==2.15.1
 email-validator==2.2.0

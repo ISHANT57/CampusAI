@@ -224,5 +224,8 @@ def readiness() -> JSONResponse:
 @app.get("/metrics")
 def metrics_endpoint(_principal: SearchPrincipal = Depends(require_metrics_access)) -> dict:
     # Admin-only: query volume, latency and refusal rate per tenant are
-    # operational detail, not something to expose publicly.
-    return metrics.snapshot()
+    # operational detail, not something to expose publicly. "llm" (M-28):
+    # model usage and cost, and each configured model's circuit.
+    from app.infrastructure.llm.provider import llm_report
+
+    return {**metrics.snapshot(), "llm": llm_report()}

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import Iterator
 from typing import Any
 
 import httpx
@@ -26,9 +27,11 @@ from campusai_llm.base import (
     LLMPermanentError,
     LLMTransientError,
     Message,
+    StreamChunk,
     ToolCall,
     ToolSpec,
     Usage,
+    iter_sse_data,
     parse_json_response,
     retry_after_seconds,
 )
@@ -288,3 +291,45 @@ class OpenAICompatibleProvider:
             latency_ms=latency_ms,
             raw=raw,
         )
+
+    def stream(self, messages: list[Message], temperature: float = 0.0) -> Iterator[StreamChunk]:
+        """The answer as it is generated (`stream: true`). Usage is asked for
+        with `stream_options.include_usage` and arrives on the last event."""
+        body = {**self._build_body(messages, None, temperature), "stream": True,
+                "stream_options": {"include_usage": True}}
+        usage: Usage | None = None
+        got_text = False
+        try:
+            with self._client.stream("POST", f"{self.base_url}/chat/completions",
+                                     headers=self._headers(), json=body) as response:
+                if response.status_code != 200:
+                    response.read()
+                    self._raise_for_error(response)
+                for payload in iter_sse_data(response.iter_lines(), provider=self.name, model=self.model):
+                    if payload.get("error"):
+                        # OpenRouter reports a mid-stream failure as an event.
+                        raise LLMTransientError(f"{self.name}: {payload['error']}", provider=self.name,
+                                                model=self.model)
+                    for choice in payload.get("choices") or []:
+                        text = (choice.get("delta") or {}).get("content")
+                        if text:
+                            got_text = True
+                            yield StreamChunk(text=text)
+                    if payload.get("usage"):
+                        u = payload["usage"]
+                        usage = Usage(prompt_tokens=u.get("prompt_tokens") or 0,
+                                      completion_tokens=u.get("completion_tokens") or 0)
+        except httpx.TimeoutException as e:
+            raise LLMTransientError(f"{self.name} timed out after {self.timeout}s", provider=self.name,
+                                    model=self.model) from e
+        except httpx.HTTPError as e:
+            if is_non_public(e):
+                raise LLMPermanentError(f"{self.name}: the base URL now resolves to a non-public address; "
+                                        "the request was not sent.", provider=self.name, model=self.model) from e
+            raise LLMTransientError(f"{self.name} network error: {type(e).__name__}", provider=self.name,
+                                    model=self.model) from e
+        if not got_text:
+            raise LLMPermanentError(f"{self.name} streamed no text", provider=self.name, model=self.model)
+        if usage is not None:
+            yield StreamChunk(usage=usage)
+

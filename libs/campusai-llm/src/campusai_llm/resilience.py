@@ -26,7 +26,7 @@ import random
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 
@@ -38,6 +38,7 @@ from campusai_llm.base import (
     LLMProvider,
     LLMTransientError,
     Message,
+    StreamChunk,
     ToolSpec,
 )
 from campusai_llm.cost import CostMeter, Price
@@ -244,6 +245,41 @@ class ResilientProvider:
             self._settle(ok=True, transient=False, completion=completion)
             return completion
 
+    def stream(self, messages: list[Message], temperature: float = 0.0) -> Iterator[StreamChunk]:
+        """Streaming, with the same breaker and meter. Retried only before the
+        first chunk: once text has reached the caller, restarting would send
+        the answer twice, so a failure after that is raised as it is."""
+        stream_fn = getattr(self.inner, "stream", None)
+        if stream_fn is None:
+            raise TypeError(f"{self.name} cannot stream")
+        attempt = 0
+        while True:
+            if self.breaker is not None and not self.breaker.allow():
+                raise CircuitOpen(f"{self.name} is failing repeatedly; not calling it for a short while",
+                                  provider=self.name, model=self.model)
+            attempt += 1
+            self.attempts = attempt
+            started = False
+            usage = None
+            try:
+                for chunk in stream_fn(messages, temperature=temperature):
+                    if chunk.usage is not None:
+                        usage = chunk.usage
+                    started = started or bool(chunk.text)
+                    yield chunk
+            except LLMTransientError as e:
+                self._settle(ok=False, transient=True)
+                wait = None if started else self.retry.delay(attempt, e)
+                if wait is None:
+                    raise
+                self.retry.sleep(wait)
+                continue
+            except (LLMPermanentError, LLMParseError):
+                self._settle(ok=False, transient=False)
+                raise
+            self._settle(ok=True, transient=False, completion=Completion(usage=usage) if usage else None)
+            return
+
     def _settle(self, *, ok: bool, transient: bool, completion: Completion | None = None) -> None:
         if self.breaker is not None:
             if transient:
@@ -309,3 +345,35 @@ class FallbackProvider:
             return completion
         assert last is not None
         raise last
+
+    def stream(self, messages: list[Message], temperature: float = 0.0) -> Iterator[StreamChunk]:
+        """Streaming fallback: fails over only before the first text chunk,
+        for the same reason ResilientProvider.stream retries only then."""
+        start = self.active if self.sticky else 0
+        n = len(self.providers)
+        order = [(start + k) % n for k in range(n)]
+        last: LLMError | None = None
+        for pos, i in enumerate(order):
+            provider = self.providers[i]
+            started = False
+            try:
+                for chunk in getattr(provider, "stream")(messages, temperature=temperature):  # noqa: B009
+                    if chunk.text and not started:
+                        started = True
+                        if self.sticky:
+                            self.active = i
+                    yield chunk
+            except LLMParseError:
+                raise
+            except LLMError as e:
+                if started:
+                    raise
+                last = e
+                if pos + 1 < n:
+                    nxt = self.providers[order[pos + 1]]
+                    self.failovers.append(f"{provider.name}/{provider.model} -> {nxt.name}/{nxt.model}: {e}")
+                continue
+            return
+        assert last is not None
+        raise last
+

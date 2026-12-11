@@ -16,8 +16,13 @@ ARG WITH_OCR=false
 # are no longer accepted (app/core/upload_policy.py).
 RUN apt-get update && apt-get install -y --no-install-recommends     libmagic1 fonts-dejavu-core     && if [ "$WITH_OCR" = "true" ]; then          apt-get install -y --no-install-recommends libgl1 libglib2.0-0 libgomp1;        fi     && rm -rf /var/lib/apt/lists/*
 
-COPY requirements.txt requirements-ocr.txt ./
-RUN pip install --no-cache-dir -r requirements.txt     && if [ "$WITH_OCR" = "true" ]; then pip install --no-cache-dir -r requirements-ocr.txt; fi
+# Built from the REPOSITORY ROOT (M-28): the image needs the shared provider
+# library in libs/campusai-llm. Locally:
+#   docker build -f campusbrain/backend/Dockerfile .
+# The root .dockerignore allow-lists what the build may read.
+COPY libs/campusai-llm /opt/campusai-llm
+COPY campusbrain/backend/requirements.txt campusbrain/backend/requirements-ocr.txt ./
+RUN pip install --no-cache-dir /opt/campusai-llm -r requirements.txt     && if [ "$WITH_OCR" = "true" ]; then pip install --no-cache-dir -r requirements-ocr.txt; fi
 
 # unstructured's docx/pptx text-classification heuristics need these two NLTK
 # resources. unstructured tries to fetch them from its own S3 mirror at
@@ -27,7 +32,7 @@ RUN pip install --no-cache-dir -r requirements.txt     && if [ "$WITH_OCR" = "tr
 ENV NLTK_DATA=/usr/local/share/nltk_data
 RUN python -m nltk.downloader -d /usr/local/share/nltk_data punkt_tab averaged_perceptron_tagger_eng
 
-COPY . .
+COPY campusbrain/backend/ .
 
 # Non-root (P1-14). A home directory because PaddleOCR (WITH_OCR=true builds)
 # downloads its models to ~/.paddleocr on first use, writable by the app user.

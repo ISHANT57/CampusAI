@@ -29,7 +29,10 @@ services:
   # Runs alembic to completion, then exits. backend waits on it, so the API
   # never serves against a schema that hasn't been migrated yet.
   migrate:
-    build: ../backend
+    build:
+      # Repo root (M-28): the image needs libs/campusai-llm.
+      context: ../..
+      dockerfile: campusbrain/backend/Dockerfile
     env_file: [../.env.production]
     command: ["alembic", "upgrade", "head"]
     depends_on:
@@ -37,7 +40,10 @@ services:
     restart: "no"
 
   backend:
-    build: ../backend
+    build:
+      # Repo root (M-28): the image needs libs/campusai-llm.
+      context: ../..
+      dockerfile: campusbrain/backend/Dockerfile
     env_file: [../.env.production]
     # Overrides the dev CMD, which ends in --reload. --reload watches the
     # filesystem and restarts on change: wasted memory here, and it masks

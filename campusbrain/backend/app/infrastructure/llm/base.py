@@ -33,8 +33,7 @@ class LLMProvider(Protocol):
         yielded carries the request's usage; every other chunk's usage is
         None.
 
-        Only implemented on the active provider (GeminiProvider). Not on
-        OpenRouterProvider: it's dead code per ADR-003, and streaming for a
-        provider nothing selects would be speculative work with no caller.
+        Implemented by provider.SharedLLM on campusai_llm (M-28), which
+        retries or falls back only before the first chunk.
         """
         ...

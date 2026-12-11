@@ -89,6 +89,26 @@ class Settings(BaseSettings):
     # with nothing to update by hand.
     gemini_llm_model: str = "gemini-3.5-flash-lite"
 
+    # Generation through campusai_llm (M-28). Defaults keep what the old
+    # client sent: Gemini's own default temperature (1.0) and no output cap
+    # (None = the model's limit), with the same 120 s timeout and 3 tries.
+    llm_temperature: float = 1.0
+    llm_max_output_tokens: int | None = None
+    llm_timeout_seconds: float = 120.0
+    llm_retry_attempts: int = 3
+    llm_retry_max_delay_seconds: float = 8.0
+    # Consecutive transient failures that open a model's circuit, and how
+    # long before one probe call is let through.
+    llm_breaker_failures: int = 5
+    llm_breaker_reset_seconds: float = 30.0
+    # Optional second model, any catalogue name (campusai_llm/catalogue.json).
+    # Tried when Gemini fails, and for a streamed answer only before the first
+    # token. Blank = no fallback. For "openrouter", key and model default to
+    # OPENROUTER_API_KEY and LLM_MODEL below.
+    llm_fallback_provider: str = ""
+    llm_fallback_model: str = ""
+    llm_fallback_api_key: str = ""
+
     # Discrete host/port — self-hosted Qdrant (dev, or the VPS path), no auth.
     qdrant_host: str = "qdrant"
     qdrant_internal_port: int = 6333
@@ -117,8 +137,8 @@ class Settings(BaseSettings):
     jina_api_key: str = ""
     rerank_model: str = "jina-reranker-v3"
 
-    # Only read when get_llm_provider() returns OpenRouterProvider, which it
-    # no longer does by default — its free tier caps at 50 requests per DAY.
+    # Only read when LLM_FALLBACK_PROVIDER=openrouter (M-28): its free tier
+    # caps at 50 requests per DAY, so it is a fallback, never the primary.
     openrouter_api_key: str = ""
     llm_model: str = "openai/gpt-oss-20b:free"
 

@@ -21,8 +21,11 @@ services:
     plan: free
     # Closest Render region to the users (India). Cannot be changed later.
     region: singapore
-    rootDir: campusbrain/backend
-    dockerfilePath: ./Dockerfile
+    # No rootDir (M-28): the image needs libs/campusai-llm, and a Docker
+    # build cannot see outside rootDir. The repo root is the context; the
+    # root .dockerignore allow-lists what it may read.
+    dockerContext: .
+    dockerfilePath: ./campusbrain/backend/Dockerfile
     # Migrations, optional admin bootstrap, then one uvicorn worker. Free plan
     # has no preDeployCommand, so migrations run at start (scripts/render-start.sh).
     dockerCommand: sh scripts/render-start.sh
@@ -32,6 +35,8 @@ services:
     buildFilter:
       paths:
         - campusbrain/backend/**
+        - libs/campusai-llm/**
+        - .dockerignore
     envVars:
       - key: DATABASE_URL            # new Neon project's connection string (postgresql+psycopg2://...)
         sync: false

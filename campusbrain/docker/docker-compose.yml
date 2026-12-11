@@ -16,7 +16,9 @@ services:
   backend:
     # Dev keeps OCR for scanned PDFs; the production image is built without it.
     build:
-      context: ../backend
+      # Repo root (M-28): the image needs libs/campusai-llm.
+      context: ../..
+      dockerfile: campusbrain/backend/Dockerfile
       args:
         WITH_OCR: "true"
     env_file:

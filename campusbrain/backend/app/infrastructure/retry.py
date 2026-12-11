@@ -21,10 +21,8 @@ import httpx
 
 logger = logging.getLogger("retry")
 
-# Public (no leading underscore): shared with gemini_provider.generate_stream,
-# which needs the same classification for the streaming endpoint's initial
-# connection but can't reuse post_with_retry itself (a streamed response has
-# no single body to retry once bytes have started arriving).
+# Embeddings only since M-28: answer generation (blocking and streamed) now
+# retries through campusai_llm.resilience, which classifies by error class.
 RETRYABLE_STATUS = {429, 500, 502, 503, 504}
 
 

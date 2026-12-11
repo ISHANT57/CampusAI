@@ -2,10 +2,10 @@ name: CampusBrain CI
 
 on:
   pull_request:
-    paths: ["campusbrain/**", ".github/workflows/campusbrain.yml"]
+    paths: ["campusbrain/**", "libs/campusai-llm/**", ".dockerignore", ".github/workflows/campusbrain.yml"]
   push:
     branches: [main]
-    paths: ["campusbrain/**", ".github/workflows/campusbrain.yml"]
+    paths: ["campusbrain/**", "libs/campusai-llm/**", ".dockerignore", ".github/workflows/campusbrain.yml"]
 
 # A second push to the same PR cancels the first run -- CI feedback on a
 # superseded commit is wasted minutes on a free runner budget.
@@ -85,7 +85,7 @@ jobs:
             psycopg2-binary==2.9.9 pydantic-settings==2.5.2 bcrypt==4.2.0 \
             PyJWT==2.15.1 email-validator==2.2.0 boto3==1.43.53 \
             python-multipart==0.0.12 langchain-text-splitters==0.3.0 \
-            qdrant-client==1.11.3 slowapi==0.1.9 pytest==8.3.3 httpx==0.28.1             python-magic==0.4.27
+            qdrant-client==1.11.3 slowapi==0.1.9 pytest==8.3.3 httpx==0.28.1             python-magic==0.4.27             ../../libs/campusai-llm
           # python-magic needs the system libmagic for upload type sniffing.
           sudo apt-get install -y -qq libmagic1
 

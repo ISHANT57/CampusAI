@@ -10,6 +10,7 @@ This file is the only place in the codebase that knows Gemini's wire format.
 from __future__ import annotations
 
 import time
+from collections.abc import Iterator
 from typing import Any
 
 import httpx
@@ -19,14 +20,18 @@ from campusai_llm.base import (
     LLMPermanentError,
     LLMTransientError,
     Message,
+    StreamChunk,
     ToolCall,
     ToolSpec,
     Usage,
+    iter_sse_data,
     parse_json_response,
     retry_after_seconds,
 )
 
 BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+# Same body; Server-Sent Events with ?alt=sse, one partial response per event.
+STREAM_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent"
 
 # Keys Pydantic emits that Gemini's schema dialect rejects. Gemini takes an
 # OpenAPI 3.0 subset, NOT JSON Schema.
@@ -67,7 +72,7 @@ class GeminiProvider:
     name = "gemini"
 
     def __init__(self, api_key: str, model: str = "gemini-2.5-flash", timeout: float = 90.0,
-                 max_output_tokens: int = 1024):
+                 max_output_tokens: int | None = 1024):
         self.api_key = api_key
         self.model = model
         self.timeout = timeout
@@ -100,11 +105,11 @@ class GeminiProvider:
 
         body: dict[str, Any] = {
             "contents": contents,
-            "generationConfig": {
-                "temperature": temperature,
-                "maxOutputTokens": self.max_output_tokens,
-            },
+            "generationConfig": {"temperature": temperature},
         }
+        # None leaves the model's own output limit in place.
+        if self.max_output_tokens is not None:
+            body["generationConfig"]["maxOutputTokens"] = self.max_output_tokens
         if system_text:
             body["systemInstruction"] = {"parts": [{"text": system_text}]}
         if tools:
@@ -219,3 +224,39 @@ class GeminiProvider:
             latency_ms=latency_ms,
             raw=raw,
         )
+
+    def stream(self, messages: list[Message], temperature: float = 0.0) -> Iterator[StreamChunk]:
+        """The answer as Gemini generates it. The last chunk carries usage."""
+        body = self._build_body(messages, None, temperature)
+        usage: Usage | None = None
+        got_text = False
+        try:
+            with self._client.stream(
+                "POST", STREAM_URL.format(model=self.model), params={"alt": "sse"},
+                headers={"x-goog-api-key": self.api_key, "Content-Type": "application/json"}, json=body,
+            ) as response:
+                if response.status_code != 200:
+                    response.read()
+                    self._raise_for_error(response)
+                for payload in iter_sse_data(response.iter_lines(), provider=self.name, model=self.model):
+                    candidate = (payload.get("candidates") or [{}])[0]
+                    parts = (candidate.get("content") or {}).get("parts") or []
+                    text = "".join(p["text"] for p in parts if "text" in p and not p.get("thought"))
+                    if text:
+                        got_text = True
+                        yield StreamChunk(text=text)
+                    meta = payload.get("usageMetadata")
+                    if meta:
+                        usage = Usage(prompt_tokens=meta.get("promptTokenCount") or 0,
+                                      completion_tokens=meta.get("candidatesTokenCount") or 0)
+        except httpx.TimeoutException as e:
+            raise LLMTransientError(f"Gemini timeout: {e}", provider=self.name, model=self.model) from e
+        except httpx.HTTPError as e:
+            raise LLMTransientError(f"Gemini network error: {e}", provider=self.name, model=self.model) from e
+        if not got_text:
+            # A safety block or an empty answer: resending the same prompt to
+            # the same model will not change it.
+            raise LLMPermanentError("Gemini streamed no text", provider=self.name, model=self.model)
+        if usage is not None:
+            yield StreamChunk(usage=usage)
+

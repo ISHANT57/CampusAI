@@ -142,7 +142,12 @@ Then open http://localhost:5173 and ask a question.
 | `SERVICE_API_KEY`, `SERVICE_API_KEY_ORG_ID` | no | Read-only machine credential for `POST /api/v1/search` |
 | `JINA_API_KEY`, `RERANK_MODEL` | no | Enables reranking; without it, fused RRF order is used |
 | `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | no | Query-embedding cache; disabled when unset |
-| `OPENROUTER_API_KEY`, `LLM_MODEL` | no | Only used if the LLM provider is switched back to OpenRouter |
+| `LLM_FALLBACK_PROVIDER`, `LLM_FALLBACK_MODEL`, `LLM_FALLBACK_API_KEY` | no | Second answer model, any name in `libs/campusai-llm` `catalogue.json`. Tried when Gemini fails; for a streamed answer only before the first token (M-28) |
+| `OPENROUTER_API_KEY`, `LLM_MODEL` | no | Key and model for `LLM_FALLBACK_PROVIDER=openrouter` when the `LLM_FALLBACK_*` ones are blank |
+| `LLM_TEMPERATURE`, `LLM_MAX_OUTPUT_TOKENS`, `LLM_TIMEOUT_SECONDS` | no | Defaults `1.0`, none (the model's limit), `120` |
+| `LLM_RETRY_ATTEMPTS`, `LLM_RETRY_MAX_DELAY_SECONDS`, `LLM_BREAKER_FAILURES`, `LLM_BREAKER_RESET_SECONDS` | no | Retries on 429/5xx/timeouts (default 3, waits up to 8 s) and the circuit breaker (opens after 5 failures in a row, probes after 30 s). Usage, cost and circuit state are on `/metrics` |
+
+Answer generation runs on the shared provider library [`libs/campusai-llm`](../libs/campusai-llm/README.md) (M-28), the same one CampusAgent uses. The image is built from the repo root: `docker build -f campusbrain/backend/Dockerfile .` (the compose files do this). For local development without Docker, install it first: `pip install -e ../../libs/campusai-llm` from `backend/`.
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | no | Read by `backend/scripts/render-start.sh` to bootstrap an admin on boot |
 | `VITE_API_BASE_URL` | prod (frontend) | Backend URL for the deployed frontend; in dev, Vite proxies `/api` |
 
