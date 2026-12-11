@@ -162,7 +162,11 @@ def release_runs(db: Session, run_ids: set[int], *, byok_message: str = BYOK_INT
     if not run_ids:
         return 0, 0
     active = {RunStatus.CREATED.value, RunStatus.PLANNING.value, RunStatus.RUNNING.value}
-    runs = db.scalars(select(Run).where(Run.id.in_(run_ids), Run.status.in_(active))).all()
+    # Locked (M-19): a cancel committing between this read and the write
+    # below would otherwise be turned back into a queued run.
+    runs = db.scalars(
+        select(Run).where(Run.id.in_(run_ids), Run.status.in_(active)).with_for_update()
+    ).all()
     requeued = sum(release_for_resume(r, byok_message=byok_message) for r in runs)
     if runs:
         db.commit()

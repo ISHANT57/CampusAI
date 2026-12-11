@@ -55,13 +55,15 @@ def reap_stale_runs(
     cutoff = datetime.now(UTC) - timedelta(seconds=stale_after)
     running = {RunStatus.PLANNING.value, RunStatus.RUNNING.value}
     excluded = Run.id.not_in(exclude or set())
+    # Rows are locked as they are read (M-19), and rows another transaction
+    # holds (a cancel, a claim) are skipped: the next sweep sees them settled.
 
     stale_running = db.scalars(
         select(Run).where(
             Run.status.in_(running),
             ((Run.heartbeat_at.is_(None)) & (Run.created_at < cutoff)) | (Run.heartbeat_at < cutoff),
             excluded,
-        )
+        ).with_for_update(skip_locked=True)
     ).all()
     orphaned_queued = db.scalars(
         select(Run).where(
@@ -69,7 +71,7 @@ def reap_stale_runs(
             (Run.mode != TRIAL) | Run.mode.is_(None),
             Run.created_at < cutoff,
             excluded,
-        )
+        ).with_for_update(skip_locked=True)
     ).all()
 
     expired_cutoff = datetime.now(UTC) - timedelta(seconds=get_settings().queue_max_age_seconds)
@@ -79,7 +81,7 @@ def reap_stale_runs(
             Run.mode == TRIAL,
             Run.created_at < expired_cutoff,
             excluded,
-        )
+        ).with_for_update(skip_locked=True)
     ).all()
 
     for run in stale_running:
@@ -121,7 +123,9 @@ def fail_interrupted_runs(db: Session, run_ids: set[int], message: str) -> int:
     if not run_ids:
         return 0
     active = {RunStatus.CREATED.value, RunStatus.PLANNING.value, RunStatus.RUNNING.value}
-    runs = db.scalars(select(Run).where(Run.id.in_(run_ids), Run.status.in_(active))).all()
+    runs = db.scalars(
+        select(Run).where(Run.id.in_(run_ids), Run.status.in_(active)).with_for_update()
+    ).all()
     for run in runs:
         run.status = RunStatus.FAILED.value
         run.finished_at = datetime.now(UTC)
