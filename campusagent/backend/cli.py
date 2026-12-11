@@ -306,6 +306,36 @@ def cmd_eval_record(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_compare_langgraph(args: argparse.Namespace) -> int:
+    """M-22: the hand-written loop against the LangGraph graph, offline."""
+    import json
+    import pathlib
+
+    from app.experiments.compare import compare
+
+    result = compare(repeats=args.repeats)
+    text = json.dumps(result, indent=1, default=str)
+    if args.out:
+        pathlib.Path(args.out).write_text(text + "\n", encoding="utf-8")
+    if args.json:
+        print(text)
+        return 0
+    goals = result["goal_set"]
+    table = Table(title=f"loop vs LangGraph {result['langgraph_version']} (offline replay)")
+    table.add_column("")
+    table.add_column("loop", justify="right")
+    table.add_column("langgraph", justify="right")
+    for key in ("passed", "arg_accuracy", "median_ms_per_goal", "p90_ms_per_goal"):
+        table.add_row(key.replace("_", " "), str(goals["loop"][key]), str(goals["langgraph"][key]))
+    table.add_row("lines of code", str(result["size"]["loop"]["lines"]), str(result["size"]["langgraph"]["lines"]))
+    for name, fault in result["faults"].items():
+        table.add_row(f"fault: {name}",
+                      "finished" if fault["loop"]["finished"] else "failed",
+                      "finished" if fault["langgraph"]["finished"] else "failed")
+    console.print(table)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="cli.py", description="CampusBrain autonomous agent.")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -354,6 +384,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_record.add_argument("--api-key", default=None)
     p_record.add_argument("--base-url", default=None)
     p_record.set_defaults(func=cmd_eval_record)
+
+    p_cmp = sub.add_parser("compare-langgraph", help="M-22: loop vs LangGraph on the same goals and faults.")
+    p_cmp.add_argument("--repeats", type=int, default=5, help="Timing repetitions per goal.")
+    p_cmp.add_argument("--json", action="store_true")
+    p_cmp.add_argument("--out", default=None, help="Also write the JSON result to this file.")
+    p_cmp.set_defaults(func=cmd_compare_langgraph)
 
     return parser
 

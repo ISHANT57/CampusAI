@@ -2,6 +2,7 @@
 # none of this belongs in the Docker image that ships to Render — only CI and
 # local dev install it. See CI workflow: .github/workflows/ci.yml
 -r requirements.txt
+-r requirements-experiments.txt
 
 ruff==0.16.1
 mypy==2.3.0
