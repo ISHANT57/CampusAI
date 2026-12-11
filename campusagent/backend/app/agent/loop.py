@@ -22,6 +22,8 @@ from dataclasses import dataclass, field
 from sqlalchemy.orm import Session
 
 from app.agent import prompts
+from app.agent.context import compact
+from app.agent.reflection import FAILURE_STREAK, FAILURES, UNCITED, failure_note, is_uncited, uncited_note
 from app.agent.selector import Outcome, next_action
 from app.core.budget import BudgetState, RunBudget
 from app.core.run_queue import release_for_resume
@@ -62,6 +64,30 @@ class RunResult:
         return self.status is RunStatus.COMPLETED
 
 
+@dataclass(frozen=True)
+class Orchestration:
+    """How a run is orchestrated (M-21): parallel tool calls, reflection,
+    context compaction. Defaults match the settings' defaults; replays and
+    tests pass one explicitly so they do not depend on the environment."""
+
+    max_parallel_tool_calls: int = 4
+    max_reflections: int = 1
+    context_max_chars: int = 24_000
+    context_keep_recent: int = 2
+
+    @classmethod
+    def from_settings(cls) -> Orchestration:
+        from app.core.config import get_settings
+
+        s = get_settings()
+        return cls(
+            max_parallel_tool_calls=s.max_parallel_tool_calls,
+            max_reflections=s.max_reflections,
+            context_max_chars=s.context_max_chars,
+            context_keep_recent=s.context_keep_recent,
+        )
+
+
 INTERRUPTED_MESSAGE = (
     "This run was interrupted because the service restarted (usually a deploy). "
     "Its trace up to that point is preserved; start it again to continue."
@@ -78,6 +104,7 @@ def run_agent(
     session_id: str | None = None,
     quota_check=None,
     on_step=None,
+    orchestration: Orchestration | None = None,
 ) -> RunResult:
     """Execute one goal to completion.
 
@@ -122,6 +149,7 @@ def run_agent(
         db, run, provider, registry, budget,
         label=resolved.label if resolved else getattr(provider, "model", "injected"),
         on_step=on_step,
+        orchestration=orchestration,
     )
 
 
@@ -134,6 +162,7 @@ def execute_run(
     *,
     label: str = "",
     on_step=None,
+    orchestration: Orchestration | None = None,
 ) -> RunResult:
     """Run the loop against an ALREADY-CREATED run row.
 
@@ -142,6 +171,7 @@ def execute_run(
     exist yet, and the client can start streaming the trace immediately.
     """
     repo = RunRepository(db, identity=UNSCOPED)
+    orchestration = orchestration or Orchestration.from_settings()
     executor = ToolExecutor(registry)
     # Per-run cache. Results are only valid within one run: the corpus or the
     # web may have changed since the last one.
@@ -157,13 +187,21 @@ def execute_run(
     # How many tool observations this run has gathered. Used only to decide
     # whether a text-only reply counts as a finished answer (selector.py).
     observations = 0
+    # Reflection (M-21): how many "look again" turns were used, the tools
+    # that returned something, and the current run of failed tool calls.
+    reflections = 0
+    tools_used: set[str] = set()
+    failure_streak: list[tuple[str, str]] = []
 
     # Resuming (M-18): a run that was interrupted (deploy, crash) and claimed
     # again already has a trace. Rebuild the transcript and the budget from it
     # and carry on, rather than starting the goal over.
     prior = repo.steps(run.id)
     if prior:
-        observations = _restore(prior, messages, budget, run)
+        restored = _restore(prior, messages, budget, run)
+        observations, reflections, tools_used = (
+            restored.observations, restored.reflections, restored.tools_used,
+        )
 
     def emit(kind: str, payload: dict) -> None:
         if on_step:
@@ -233,6 +271,15 @@ def execute_run(
             messages.append(Message(role="user", content=prompts.budget_warning(budget.steps_remaining)))
             warned = True
 
+        # Older tool results are shortened once the transcript is over its
+        # size budget (M-21). The stored trace keeps them whole.
+        compaction = compact(messages, max_chars=orchestration.context_max_chars,
+                             keep_recent=orchestration.context_keep_recent)
+        if compaction.compacted:
+            emit("compacted", {"observations": compaction.compacted,
+                               "chars_before": compaction.chars_before,
+                               "chars_after": compaction.chars_after})
+
         budget.consume()
         # has_evidence changes how a text-only reply is read: once a tool has
         # produced an observation, any non-empty answer is legitimate however
@@ -242,6 +289,22 @@ def execute_run(
 
         # --- the model answered -------------------------------------------
         if decision.outcome is Outcome.DONE:
+            # One chance to fix an answer that drew on sources but cites none
+            # (M-21), if the budget can pay for the revision.
+            if (reflections < orchestration.max_reflections and budget.steps_remaining >= 1
+                    and is_uncited(decision.answer or "", tools_used)):
+                note = uncited_note()
+                repo.add_step(
+                    run, StepKind.REFLECTION.value,
+                    output={"text": note, "trigger": UNCITED, "draft": decision.answer},
+                    model=decision.model, prompt_tokens=decision.prompt_tokens,
+                    completion_tokens=decision.completion_tokens, latency_ms=decision.latency_ms,
+                )
+                emit("reflection", {"trigger": UNCITED, "text": note})
+                messages.append(Message(role="assistant", content=decision.answer or ""))
+                messages.append(Message(role="user", content=note))
+                reflections += 1
+                continue
             repo.add_step(
                 run, StepKind.FINAL.value, output={"answer": decision.answer},
                 model=decision.model, prompt_tokens=decision.prompt_tokens,
@@ -279,63 +342,109 @@ def execute_run(
         consecutive_retries = 0
 
         # --- act ------------------------------------------------------------
-        call = decision.tool_call
-        assert call is not None  # Outcome.ACT guarantees this
+        # One call, or several independent ones at once (M-21). Several only
+        # when every tool involved is read-only, and never more than
+        # max_parallel_tool_calls; the model is told about any it asked for
+        # that did not run.
+        assert decision.tool_call is not None  # Outcome.ACT guarantees this
+        asked = decision.tool_calls or [decision.tool_call]
+        limit = orchestration.max_parallel_tool_calls
+        if not executor.can_run_in_parallel([c.name for c in asked]):
+            limit = 1
+        calls = asked[:limit]
 
         if decision.thought:
             repo.add_step(run, StepKind.THOUGHT.value, output={"text": decision.thought})
             emit("thought", {"text": decision.thought})
 
-        repo.add_step(
-            run, StepKind.TOOL_CALL.value, tool_name=call.name, input=call.arguments,
-            model=decision.model, prompt_tokens=decision.prompt_tokens,
-            completion_tokens=decision.completion_tokens, latency_ms=decision.latency_ms,
-        )
-        emit("tool_call", {"tool": call.name, "arguments": call.arguments})
+        # Per-tool ceilings (M-17) apply call by call, inside a batch too.
+        permitted = []
+        for call in calls:
+            allowed = budget.tool_call_allowed(call.name)
+            if allowed:
+                budget.record_tool_call(call.name)
+            permitted.append(allowed)
 
-        if budget.tool_call_allowed(call.name):
-            budget.record_tool_call(call.name)
-            result = executor.execute(call.name, call.arguments)
-        else:
-            # Refused, not crashed: the model reads this as an observation and
-            # can answer from what it has or use another tool (M-17).
-            result = ToolResult.failure(
+        # The first call is recorded before anything runs, so a live trace
+        # shows it in flight. The rest are written next to their results, so
+        # every observation directly follows its own call.
+        _record_call(repo, run, decision, calls, 0, emit)
+        ran = iter(executor.execute_many(
+            [(c.name, c.arguments) for c, ok in zip(calls, permitted, strict=True) if ok]
+        ))
+        results = [
+            next(ran) if ok else ToolResult.failure(
+                # Refused, not crashed: the model reads this as an observation
+                # and can answer from what it has or use another tool (M-17).
                 f"{call.name} has already been called {budget.max_calls_per_tool} times in "
                 "this run, which is its limit. Answer from what you have, or use a different tool."
             )
+            for call, ok in zip(calls, permitted, strict=True)
+        ]
 
-        repo.add_step(
-            run, StepKind.OBSERVATION.value, tool_name=call.name,
-            output={"ok": result.ok, "unavailable": result.unavailable,
-                    "data": result.data, "meta": result.meta},
-            error=result.error,
-            latency_ms=result.meta.get("latency_ms"),
-        )
-        emit("observation", {
-            "tool": call.name, "ok": result.ok, "unavailable": result.unavailable,
-            "summary": _summarise(result),
-        })
-        observations += 1
+        for i, (call, result) in enumerate(zip(calls, results, strict=True)):
+            if i > 0:
+                _record_call(repo, run, decision, calls, i, emit)
+            repo.add_step(
+                run, StepKind.OBSERVATION.value, tool_name=call.name,
+                output={"ok": result.ok, "unavailable": result.unavailable,
+                        "data": result.data, "meta": result.meta},
+                error=result.error,
+                latency_ms=result.meta.get("latency_ms"),
+            )
+            emit("observation", {
+                "tool": call.name, "ok": result.ok, "unavailable": result.unavailable,
+                "summary": _summarise(result),
+            })
+            observations += 1
+            if result.ok:
+                tools_used.add(call.name)
+                failure_streak.clear()
+            elif result.unavailable:
+                failure_streak.clear()  # a dependency outage is not the agent's mistake
+            else:
+                failure_streak.append((call.name, result.error or "failed"))
 
-        # Both sides of the exchange go back into the transcript: what the
-        # agent decided, and what came back — fenced as untrusted data.
-        messages.append(Message(
-            role="assistant",
-            content=prompts.render_action(decision.thought, call.name, call.arguments),
-        ))
-        messages.append(Message(
-            role="user",
-            content=prompts.render_observation(
-                call.name, _render_result(result), ok=result.ok, unavailable=result.unavailable
-            ),
-        ))
+            # Both sides of the exchange go back into the transcript: what the
+            # agent decided, and what came back — fenced as untrusted data.
+            messages.append(Message(
+                role="assistant",
+                content=prompts.render_action(decision.thought if i == 0 else None,
+                                              call.name, call.arguments),
+            ))
+            messages.append(Message(
+                role="user",
+                content=prompts.render_observation(
+                    call.name, _render_result(result), ok=result.ok, unavailable=result.unavailable
+                ),
+            ))
+
+        if len(asked) > len(calls):
+            messages.append(Message(role="user", content=prompts.batch_truncated(len(calls), len(asked))))
+
+        # Repeated failures: stop and reconsider (M-21). A note in the
+        # transcript, not an extra model call.
+        if len(failure_streak) >= FAILURE_STREAK and reflections < orchestration.max_reflections:
+            note = failure_note(failure_streak[-FAILURE_STREAK:])
+            repo.add_step(run, StepKind.REFLECTION.value, output={"text": note, "trigger": FAILURES})
+            emit("reflection", {"trigger": FAILURES, "text": note})
+            messages.append(Message(role="user", content=note))
+            reflections += 1
+            failure_streak.clear()
 
 
 # --- helpers ---------------------------------------------------------------
 
-def _restore(steps: list[Step], messages: list[Message], budget: RunBudget, run: Run) -> int:
+@dataclass
+class _Restored:
+    observations: int = 0
+    reflections: int = 0
+    tools_used: set[str] = field(default_factory=set)
+
+
+def _restore(steps: list[Step], messages: list[Message], budget: RunBudget, run: Run) -> _Restored:
     """Rebuild a resumed run's transcript and budget from its stored steps.
-    Returns how many observations it had. Mutates `messages` and `budget`.
+    Mutates `messages` and `budget`.
 
     The transcript is the same one the loop builds as it goes: each completed
     tool call becomes the assistant's action plus the user-side observation.
@@ -347,26 +456,37 @@ def _restore(steps: list[Step], messages: list[Message], budget: RunBudget, run:
     cannot spend more in total than an uninterrupted one. The wall clock
     restarts with the attempt: the time spent while the service was down was
     not the run's doing.
+
+    M-21: the extra calls of a parallel batch are not extra decisions, and
+    reflections are put back in the transcript (and count against the
+    per-run limit) exactly where they happened.
     """
-    observations = 0
+    state = _Restored()
     thought: str | None = None
     call: Step | None = None
     decisions = 0
     for step in steps:
+        output = step.output or {}
         if step.kind == StepKind.THOUGHT.value:
-            thought = (step.output or {}).get("text")
+            thought = output.get("text")
         elif step.kind == StepKind.TOOL_CALL.value:
-            decisions += 1
+            if not output.get("batch"):
+                decisions += 1
             call = step
         elif step.kind == StepKind.ERROR.value:
             # In a run that is still active, an error step is a retried turn
             # (budget and fatal errors end the run).
             decisions += 1
+        elif step.kind == StepKind.REFLECTION.value:
+            state.reflections += 1
+            if output.get("trigger") == UNCITED:
+                decisions += 1          # the answer that was sent back was a model call
+                messages.append(Message(role="assistant", content=output.get("draft") or ""))
+            messages.append(Message(role="user", content=output.get("text") or ""))
         elif step.kind == StepKind.OBSERVATION.value and call is not None:
-            stored = step.output or {}
             result = ToolResult(
-                ok=bool(stored.get("ok")), data=stored.get("data"), error=step.error,
-                unavailable=bool(stored.get("unavailable")), meta=stored.get("meta") or {},
+                ok=bool(output.get("ok")), data=output.get("data"), error=step.error,
+                unavailable=bool(output.get("unavailable")), meta=output.get("meta") or {},
             )
             name = call.tool_name or step.tool_name or "unknown"
             messages.append(Message(
@@ -379,12 +499,32 @@ def _restore(steps: list[Step], messages: list[Message], budget: RunBudget, run:
                 ),
             ))
             budget.record_tool_call(name)
-            observations += 1
+            state.observations += 1
+            if result.ok:
+                state.tools_used.add(name)
             thought, call = None, None
 
     budget.steps_used = decisions
     budget.add_tokens(run.prompt_tokens, run.completion_tokens)
-    return observations
+    return state
+
+
+def _record_call(repo: RunRepository, run: Run, decision, calls: list, i: int, emit) -> None:
+    """Write the tool_call step for calls[i] of one decision (M-21)."""
+    call = calls[i]
+    first = i == 0
+    repo.add_step(
+        run, StepKind.TOOL_CALL.value, tool_name=call.name, input=call.arguments,
+        # Marks the extra calls of a batch, so a resumed run counts the batch
+        # as ONE decision against the step budget.
+        output={"batch": i, "of": len(calls)} if len(calls) > 1 else None,
+        # The decision's tokens are charged once, to its first call.
+        model=decision.model,
+        prompt_tokens=decision.prompt_tokens if first else None,
+        completion_tokens=decision.completion_tokens if first else None,
+        latency_ms=decision.latency_ms if first else None,
+    )
+    emit("tool_call", {"tool": call.name, "arguments": call.arguments})
 
 
 def _render_result(result: ToolResult) -> str:

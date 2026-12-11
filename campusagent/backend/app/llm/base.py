@@ -97,8 +97,9 @@ class Completion(BaseModel):
 
     @property
     def tool_call(self) -> ToolCall | None:
-        """The single call, or None. The loop selects one tool per turn —
-        M0 observed zero multi-call responses in 180 samples."""
+        """The first call, or None. M0 observed zero multi-call responses in
+        180 samples; since M-21 the loop also runs the rest of
+        `tool_calls` when they can safely run together."""
         return self.tool_calls[0] if self.tool_calls else None
 
 

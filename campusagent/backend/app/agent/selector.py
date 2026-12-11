@@ -15,7 +15,7 @@ you debugging the wrong layer for weeks.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 
 from app.llm.base import (
@@ -45,6 +45,9 @@ class Decision:
     outcome: Outcome
     thought: str | None = None
     tool_call: ToolCall | None = None
+    # Every call the model asked for in this turn, tool_call first (M-21).
+    # The loop decides how many of them it runs.
+    tool_calls: list[ToolCall] = field(default_factory=list)
     answer: str | None = None
     error: str | None = None
     prompt_tokens: int = 0
@@ -125,6 +128,12 @@ def next_action(
 
     # --- a tool call was produced ------------------------------------------
     if call is not None:
+        # Several calls in one turn (M-21): any that names a tool that does
+        # not exist makes the whole turn a RETRY, same as a single bad call,
+        # rather than running half of what the model asked for.
+        unknown = next((c for c in completion.tool_calls if registry.get(c.name) is None), None)
+        if unknown is not None:
+            call = unknown
         if registry.get(call.name) is None:
             # HALLUCINATED_TOOL. Never observed in M0's 180 samples, so this is
             # a guard rather than a workaround — and it is deliberately NOT a
@@ -138,7 +147,8 @@ def next_action(
                 ),
                 **common,
             )
-        return Decision(outcome=Outcome.ACT, thought=text or None, tool_call=call, **common)
+        return Decision(outcome=Outcome.ACT, thought=text or None, tool_call=call,
+                        tool_calls=list(completion.tool_calls), **common)
 
     # --- no tool call ------------------------------------------------------
     #

@@ -15,7 +15,7 @@ budget says so or a terminal tool is called.
 from __future__ import annotations
 
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FuturesTimeout
 
 from pydantic import ValidationError
@@ -37,7 +37,9 @@ class ToolExecutor:
         # result discarded.
         # ponytail: abandoned threads leak until they finish. Acceptable at
         # 15 steps/run and read-only tools; revisit if a tool can block forever.
-        self._pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="tool")
+        # Sized above the largest parallel batch (max_parallel_tool_calls),
+        # so a call in a batch never waits for a worker while its timeout runs.
+        self._pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="tool")
 
     def reset(self) -> None:
         """Clear the cache between runs. Results are only valid within one run
@@ -45,38 +47,69 @@ class ToolExecutor:
         self._cache.clear()
 
     def execute(self, name: str, arguments: dict) -> ToolResult:
-        tool = self.registry.get(name)
-        if tool is None:
-            # A recoverable observation, not an error. The model can read the
-            # available names and pick again on the next turn.
-            return ToolResult.failure(
-                f"Unknown tool {name!r}. Available tools: {', '.join(self.registry.names())}."
-            )
+        return self.execute_many([(name, arguments)])[0]
 
+    def can_run_in_parallel(self, names: list[str]) -> bool:
+        """Only read-only (idempotent) tools run side by side. Two effectful
+        calls in one turn would run in an order nobody chose."""
+        tools = [self.registry.get(n) for n in names]
+        return all(t is None or t.idempotent for t in tools)
+
+    def execute_many(self, calls: list[tuple[str, dict]]) -> list[ToolResult]:
+        """Run several calls at once (M-21) and return their results in order.
+
+        Each call is checked first (unknown tool, invalid arguments, cache) on
+        this thread; only the ones that need real work go to the pool, so the
+        whole batch takes as long as its slowest call, not the sum of them.
+        Identical calls in one batch run once. The caller decides whether the
+        calls may run together (can_run_in_parallel).
+        """
+        results: list[ToolResult | None] = [None] * len(calls)
+        pending: dict[tuple[str, str], tuple[Tool, object, float, Future, list[int]]] = {}
+
+        for i, (name, arguments) in enumerate(calls):
+            tool = self.registry.get(name)
+            if tool is None:
+                # A recoverable observation, not an error. The model can read
+                # the available names and pick again on the next turn.
+                results[i] = ToolResult.failure(
+                    f"Unknown tool {name!r}. Available tools: {', '.join(self.registry.names())}."
+                )
+                continue
+            try:
+                args = tool.args_model.model_validate(arguments or {})
+            except ValidationError as e:
+                # The validation detail is deliberately included: it is the
+                # repair instruction. "field required: query" tells the model
+                # exactly what to fix, where "invalid arguments" tells it nothing.
+                results[i] = ToolResult.failure(f"Invalid arguments for {name}: {_brief(e)}")
+                continue
+
+            cache_key = (name, args.model_dump_json())
+            if tool.idempotent and cache_key in self._cache:
+                cached = self._cache[cache_key]
+                results[i] = cached.model_copy(update={"meta": {**cached.meta, "cached": True}})
+                continue
+            if tool.idempotent and cache_key in pending:
+                pending[cache_key][4].append(i)       # same call twice in one batch
+                continue
+            key = cache_key if tool.idempotent else (name, f"{cache_key[1]}#{i}")
+            pending[key] = (tool, args, time.perf_counter(), self._pool.submit(tool.fn, args), [i])
+
+        for key, (tool, _args, started, future, indexes) in pending.items():
+            result = self._collect(tool, future, started)
+            if tool.idempotent and result.ok:
+                self._cache[key] = result
+            for i in indexes:
+                results[i] = result
+        return [r for r in results if r is not None]
+
+    def _collect(self, tool: Tool, future: Future, started: float) -> ToolResult:
+        """Wait for one submitted call within the tool's own timeout, counted
+        from when it was submitted."""
+        remaining = max(0.0, tool.timeout_s - (time.perf_counter() - started))
         try:
-            args = tool.args_model.model_validate(arguments or {})
-        except ValidationError as e:
-            # The validation detail is deliberately included: it is the repair
-            # instruction. "field required: query" tells the model exactly what
-            # to fix, where a generic "invalid arguments" tells it nothing.
-            return ToolResult.failure(f"Invalid arguments for {name}: {_brief(e)}")
-
-        cache_key = (name, args.model_dump_json())
-        if tool.idempotent and cache_key in self._cache:
-            cached = self._cache[cache_key]
-            return cached.model_copy(update={"meta": {**cached.meta, "cached": True}})
-
-        result = self._run_with_timeout(tool, args)
-
-        if tool.idempotent and result.ok:
-            self._cache[cache_key] = result
-        return result
-
-    def _run_with_timeout(self, tool: Tool, args) -> ToolResult:
-        started = time.perf_counter()
-        future = self._pool.submit(tool.fn, args)
-        try:
-            result = future.result(timeout=tool.timeout_s)
+            result = future.result(timeout=remaining)
         except FuturesTimeout:
             future.cancel()
             return ToolResult.down(

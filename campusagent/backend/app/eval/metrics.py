@@ -20,20 +20,11 @@ import pathlib
 import re
 from dataclasses import dataclass, field
 
+# Shared with the runtime's reflection check (agent/reflection.py), so the
+# eval and the agent cannot disagree about what counts as a citation.
+from app.agent.reflection import CITATION_MARKER, RETRIEVAL_TOOLS
+
 GOLDEN_PATH = pathlib.Path(__file__).parent / "golden.json"
-
-# The [n] markers the system prompt asks for when citing retrieved sources.
-CITATION_MARKER = re.compile(r"\[\d+(?:\s*,\s*\d+)*\]")
-
-# Tools that return SOURCES, as opposed to computing an answer. Only an answer
-# built on one of these can meaningfully carry a citation.
-RETRIEVAL_TOOLS = frozenset({
-    "knowledge_search",
-    "knowledge_read_document",
-    "knowledge_list_documents",
-    "web_search",
-    "web_read",
-})
 
 
 def load_golden() -> list[dict]:

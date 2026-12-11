@@ -98,6 +98,19 @@ class Settings(BaseSettings):
     # the token ceiling still applies.
     max_cost_usd_per_run: Decimal | None = Field(default=None, gt=0)
 
+    # -- Orchestration (M-21) -------------------------------------------------
+    # Independent read-only tool calls the model asks for in ONE turn run at
+    # the same time, up to this many. 1 = one call per turn, as before M-21.
+    max_parallel_tool_calls: int = Field(default=4, ge=1, le=8)
+    # Extra "look again" turns per run, triggered only by repeated tool
+    # failures or an uncited answer (agent/reflection.py). 0 = never.
+    max_reflections: int = Field(default=1, ge=0, le=3)
+    # Transcript size, in characters, above which older tool results are
+    # shortened (agent/context.py). ~4 characters per token.
+    context_max_chars: int = Field(default=24_000, ge=4_000)
+    # The most recent tool results are never shortened.
+    context_keep_recent: int = Field(default=2, ge=1)
+
     # -- Admission control (M-16, core/run_slots.py) -------------------------
     # Runs executing at once in this process. Each holds a thread and a DB
     # connection (pool 5 + 15 overflow) for up to max_wall_clock_seconds;
