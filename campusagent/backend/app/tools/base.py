@@ -72,6 +72,16 @@ class Tool(BaseModel):
     # vocabulary instead of a special case buried in the runtime.
     terminal: bool = False
 
+    # Changes something outside the run: sends, writes, books, pays (M-23).
+    # No such tool exists yet; every built-in tool only reads. An effectful
+    # tool is never cached and never run in a parallel batch.
+    effectful: bool = False
+
+    # The run pauses before this tool runs, and a person approves or rejects
+    # the exact call (M-23). Defaults to `effectful`: turning it off for an
+    # effectful tool has to be written out at registration.
+    requires_approval: bool = False
+
     def json_schema(self) -> dict[str, Any]:
         """The parameter schema sent to the model, derived from the Pydantic
         args model — so validation and the prompt can never drift apart."""

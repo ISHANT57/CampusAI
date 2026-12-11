@@ -202,6 +202,30 @@ def execute_run(
         observations, reflections, tools_used = (
             restored.observations, restored.reflections, restored.tools_used,
         )
+        # A run that paused for approval (M-23) and has a decision now: carry
+        # out exactly the approved call, or tell the model it was rejected.
+        if restored.awaiting is not None:
+            call_step, verdict, thought = restored.awaiting
+            if verdict is None:
+                # Back on the queue with no decision (should not happen: only
+                # approve/reject requeue a paused run). Pause again.
+                repo.pause_for_approval(run)
+                return _result(repo, run, budget, RunStatus(run.status), None, None)
+            result = _settle(call_step, verdict, executor, budget)
+            repo.add_step(
+                run, StepKind.OBSERVATION.value, tool_name=call_step.tool_name,
+                output={"ok": result.ok, "unavailable": result.unavailable,
+                        "data": result.data, "meta": result.meta},
+                error=result.error, latency_ms=result.meta.get("latency_ms"),
+            )
+            observations += 1
+            if result.ok:
+                tools_used.add(call_step.tool_name or "")
+            name = call_step.tool_name or "unknown"
+            messages.append(Message(role="assistant",
+                                    content=prompts.render_action(thought, name, call_step.input or {})))
+            messages.append(Message(role="user", content=prompts.render_observation(
+                name, _render_result(result), ok=result.ok, unavailable=result.unavailable)))
 
     def emit(kind: str, payload: dict) -> None:
         if on_step:
@@ -357,6 +381,24 @@ def execute_run(
             repo.add_step(run, StepKind.THOUGHT.value, output={"text": decision.thought})
             emit("thought", {"text": decision.thought})
 
+        # Approval gate (M-23). A tool that needs a person's approval is never
+        # in a batch (it is not read-only, so limit is 1 above). The run stops
+        # here and gives its execution slot back; approve or reject puts it on
+        # the queue, and the resume above runs exactly this call, or does not.
+        gated = registry.get(calls[0].name)
+        if gated is not None and gated.requires_approval:
+            repo.add_step(
+                run, StepKind.TOOL_CALL.value, tool_name=calls[0].name, input=calls[0].arguments,
+                output={"approval": "pending"},
+                model=decision.model, prompt_tokens=decision.prompt_tokens,
+                completion_tokens=decision.completion_tokens, latency_ms=decision.latency_ms,
+            )
+            emit("tool_call", {"tool": calls[0].name, "arguments": calls[0].arguments})
+            if not repo.pause_for_approval(run):
+                return _ended_elsewhere(repo, run, budget, _best_effort(messages))
+            emit("awaiting_approval", {"tool": calls[0].name, "arguments": calls[0].arguments})
+            return _result(repo, run, budget, RunStatus.AWAITING_APPROVAL, None, None)
+
         # Per-tool ceilings (M-17) apply call by call, inside a batch too.
         permitted = []
         for call in calls:
@@ -440,6 +482,9 @@ class _Restored:
     observations: int = 0
     reflections: int = 0
     tools_used: set[str] = field(default_factory=set)
+    # (tool_call step, approval step or None, thought) for a call that paused
+    # the run for approval and has not run yet (M-23).
+    awaiting: tuple[Step, Step | None, str | None] | None = None
 
 
 def _restore(steps: list[Step], messages: list[Message], budget: RunBudget, run: Run) -> _Restored:
@@ -473,6 +518,12 @@ def _restore(steps: list[Step], messages: list[Message], budget: RunBudget, run:
             if not output.get("batch"):
                 decisions += 1
             call = step
+            if output.get("approval") == "pending":
+                state.awaiting = (step, None, thought)
+                thought = None
+        elif step.kind == StepKind.APPROVAL.value:
+            if state.awaiting is not None and output.get("call_idx") == state.awaiting[0].idx:
+                state.awaiting = (state.awaiting[0], step, state.awaiting[2])
         elif step.kind == StepKind.ERROR.value:
             # In a run that is still active, an error step is a retried turn
             # (budget and fatal errors end the run).
@@ -502,11 +553,35 @@ def _restore(steps: list[Step], messages: list[Message], budget: RunBudget, run:
             state.observations += 1
             if result.ok:
                 state.tools_used.add(name)
+            if state.awaiting is not None and state.awaiting[0] is call:
+                state.awaiting = None           # the approved call already ran
             thought, call = None, None
 
     budget.steps_used = decisions
     budget.add_tokens(run.prompt_tokens, run.completion_tokens)
     return state
+
+
+REJECTED_BY_USER = (
+    "The user rejected this action{note}. It was not carried out. Do not try it again: "
+    "continue without it, or explain in your answer what you could not do."
+)
+
+
+def _settle(call_step: Step, verdict: Step, executor: ToolExecutor, budget: RunBudget) -> ToolResult:
+    """Carry out a person's decision on a paused call (M-23). Approved: run
+    exactly the stored call, the one that was shown for approval. Rejected:
+    a failed result the model reads like any other."""
+    name = call_step.tool_name or "unknown"
+    decision = (verdict.output or {}).get("decision")
+    if decision != "approved":
+        note = (verdict.output or {}).get("note")
+        return ToolResult.failure(REJECTED_BY_USER.format(note=f" ({note})" if note else ""),
+                                  rejected=True)
+    if not budget.tool_call_allowed(name):
+        return ToolResult.failure(f"{name} has reached its limit of calls in this run.")
+    budget.record_tool_call(name)
+    return executor.execute(name, call_step.input or {})
 
 
 def _record_call(repo: RunRepository, run: Run, decision, calls: list, i: int, emit) -> None:

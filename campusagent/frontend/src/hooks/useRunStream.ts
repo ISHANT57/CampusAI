@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { api, streamUrl } from "@/api/client";
 import { ensureIdentity } from "@/api/identity";
-import { TERMINAL, type RunStatus, type StreamStep, type StoredStep } from "@/api/types";
+import {
+  TERMINAL,
+  type PendingApproval,
+  type RunStatus,
+  type StreamStep,
+  type StoredStep,
+} from "@/api/types";
 
 /** Consecutive transport failures before abandoning SSE for polling.
  *  Low, because a stream that fails three times in a row is not coming back —
@@ -23,6 +29,8 @@ export interface RunStreamState {
   /** Seconds since the last step arrived. Drives the live counter on the
    *  in-flight step, which is the whole answer to "is it stuck?". */
   idleSeconds: number;
+  /** The call a paused run is waiting on (M-23), or null. */
+  pending: PendingApproval | null;
 }
 
 /**
@@ -38,7 +46,9 @@ export interface RunStreamState {
  * Six seconds of silence is exactly when someone decides it has hung, and a
  * spinner says "wait" without saying what for or how long.
  */
-export function useRunStream(runId: number | null): RunStreamState {
+/** `generation` reopens the stream when it changes: after an approval or a
+ *  rejection the paused run continues, and its stream had ended (M-23). */
+export function useRunStream(runId: number | null, generation = 0): RunStreamState {
   const [steps, setSteps] = useState<StreamStep[]>([]);
   const [status, setStatus] = useState<RunStatus | "connecting">("connecting");
   const [goal, setGoal] = useState<string | null>(null);
@@ -48,6 +58,7 @@ export function useRunStream(runId: number | null): RunStreamState {
   const [error, setError] = useState<string | null>(null);
   const [reconnecting, setReconnecting] = useState(false);
   const [idleSeconds, setIdleSeconds] = useState(0);
+  const [pending, setPending] = useState<PendingApproval | null>(null);
 
   const lastActivity = useRef<number>(Date.now());
   const failures = useRef(0);
@@ -71,7 +82,8 @@ export function useRunStream(runId: number | null): RunStreamState {
           setStatus(detail.status);
           setReconnecting(false);
           lastActivity.current = Date.now();
-          if (TERMINAL.includes(detail.status)) {
+          setPending(detail.pending_approval ?? null);
+          if (TERMINAL.includes(detail.status) || detail.status === "awaiting_approval") {
             setAnswer(detail.answer);
             setError(detail.error);
             if (pollTimer.current != null) window.clearInterval(pollTimer.current);
@@ -96,6 +108,7 @@ export function useRunStream(runId: number | null): RunStreamState {
     setAnswer(null);
     setError(null);
     setReconnecting(false);
+    setPending(null);
     lastActivity.current = Date.now();
 
     // The stream URL carries the identity token as a query param (EventSource
@@ -132,6 +145,15 @@ export function useRunStream(runId: number | null): RunStreamState {
           // in the timeline is a confusing bug to chase later.
           current.some((s) => s.idx === step.idx) ? current : [...current, step],
         );
+      });
+
+      // Paused for a person's decision (M-23). The server ends the stream:
+      // nothing happens until someone approves or rejects.
+      src.addEventListener("awaiting_approval", (event) => {
+        touch();
+        setPending(JSON.parse((event as MessageEvent).data) as PendingApproval);
+        setStatus("awaiting_approval");
+        src.close();
       });
 
       src.addEventListener("done", (event) => {
@@ -186,9 +208,9 @@ export function useRunStream(runId: number | null): RunStreamState {
       pollTimer.current = null;
       source?.close();
     };
-  }, [runId]);
+  }, [runId, generation]);
 
-  return { steps, status, goal, provider, model, answer, error, reconnecting, idleSeconds };
+  return { steps, status, goal, provider, model, answer, error, reconnecting, idleSeconds, pending };
 }
 
 export const isTerminal = (status: RunStatus | "connecting") =>
@@ -215,7 +237,9 @@ function toStreamStep(step: StoredStep): StreamStep {
     };
   }
   if (step.kind === "tool_call") {
-    return { ...base, arguments: (output as Record<string, unknown>) ?? {} };
+    // Arguments are the step's input. (Reading them from `output` was a bug:
+    // a tool call's output holds only markers, such as a batch or approval.)
+    return { ...base, arguments: step.input ?? {} };
   }
   return { ...base, output };
 }

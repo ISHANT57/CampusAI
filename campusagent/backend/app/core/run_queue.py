@@ -87,6 +87,12 @@ class LocalKeys:
 local_keys = LocalKeys()
 
 
+def queued_since():
+    """When a queued run joined the queue: its last activity (a requeue, an
+    approval) or, for a run that never started, its creation."""
+    return func.coalesce(Run.heartbeat_at, Run.created_at)
+
+
 def queued_count(db: Session) -> int:
     return db.scalar(select(func.count(Run.id)).where(Run.status == RunStatus.CREATED.value)) or 0
 
@@ -110,8 +116,10 @@ def claim(
     else:
         stmt = stmt.where(or_(Run.mode == TRIAL, Run.id.in_(local_keys.ids() or {-1})))
         # Too old to be worth starting: the reaper fails these (QUEUE_EXPIRED).
+        # Age counts from the last activity, not creation: a run approved
+        # after a day's pause (M-23) was queued just now.
         max_age = timedelta(seconds=get_settings().queue_max_age_seconds)
-        stmt = stmt.where(Run.created_at > datetime.now(UTC) - max_age)
+        stmt = stmt.where(queued_since() > datetime.now(UTC) - max_age)
         if exclude:
             stmt = stmt.where(Run.id.not_in(exclude))
     stmt = stmt.order_by(Run.created_at, Run.id).limit(1).with_for_update(skip_locked=True)

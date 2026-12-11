@@ -56,6 +56,8 @@ The ordering follows the priority list in the brief. Every milestone stays small
 | M-22 | LangGraph implementation of one representative workflow. Head-to-head comparison on identical tools and tasks |
 | M-23 | Human-in-the-loop approval gates (needed before any side-effecting tool exists) |
 
+**Status (2026-12-11):** M-16 to M-18 merged; M-19 to M-23 implemented and tested on branches `campusai/m19-…` to `campusai/m23-…`, not yet pushed. See [IMPLEMENTATION_TRACKER.md](IMPLEMENTATION_TRACKER.md).
+
 ## Stage 4: Secure integration and MCP
 | ID | Milestone |
 |---|---|

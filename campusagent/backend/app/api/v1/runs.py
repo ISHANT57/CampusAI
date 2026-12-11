@@ -1,10 +1,13 @@
 """Runs API — start an agent run, watch it think.
 
-Three endpoints:
+Endpoints:
 
     POST /runs                 accept a goal, return 202 + run_id immediately
     GET  /runs/{id}            status and full trace
     GET  /runs/{id}/events     Server-Sent Events, resumable
+    POST /runs/{id}/cancel     stop it at the next step
+    POST /runs/{id}/approve    let a paused tool call run (M-23)
+    POST /runs/{id}/reject     refuse it; the agent continues without it
 
 WHY 202 AND NOT A SYNCHRONOUS RESPONSE:
 a run takes 5-60 seconds and makes several provider calls. Holding an HTTP
@@ -110,6 +113,9 @@ class StepView(BaseModel):
     idx: int
     kind: str
     tool_name: str | None = None
+    # A tool call's arguments. Previously not returned, so the frontend's
+    # polling fallback had no arguments to show (M-23 needed them).
+    input: dict | None = None
     output: dict | None = None
     error: str | None = None
 
@@ -135,6 +141,22 @@ class RunListResponse(BaseModel):
     total: int
 
 
+class PendingApproval(BaseModel):
+    """The exact call a paused run is waiting on. What the person approves
+    is this tool with these arguments, nothing else."""
+
+    step_idx: int
+    tool: str | None = None
+    arguments: dict | None = None
+
+
+class ApprovalDecision(BaseModel):
+    # Which call is being decided. Approving a stale screen must not approve
+    # a different call that replaced it.
+    step_idx: int
+    note: str | None = Field(default=None, max_length=500)
+
+
 class RunView(BaseModel):
     run_id: int
     status: str
@@ -151,6 +173,7 @@ class RunView(BaseModel):
     completion_tokens: int = 0
     elapsed_seconds: float | None = None
     created_at: str | None = None
+    pending_approval: PendingApproval | None = None
     steps: list[StepView]
 
 
@@ -320,11 +343,22 @@ def get_run(
         prompt_tokens=run.prompt_tokens, completion_tokens=run.completion_tokens,
         elapsed_seconds=_elapsed(run),
         created_at=run.created_at.isoformat() if run.created_at else None,
+        pending_approval=_pending_view(repo, run),
         steps=[
-            StepView(idx=s.idx, kind=s.kind, tool_name=s.tool_name, output=s.output, error=s.error)
+            StepView(idx=s.idx, kind=s.kind, tool_name=s.tool_name, input=s.input,
+                     output=s.output, error=s.error)
             for s in repo.steps(run_id)
         ],
     )
+
+
+def _pending_view(repo: RunRepository, run) -> PendingApproval | None:
+    if run.status != RunStatus.AWAITING_APPROVAL.value:
+        return None
+    step = repo.pending_approval(run.id)
+    if step is None:
+        return None
+    return PendingApproval(step_idx=step.idx, tool=step.tool_name, arguments=step.input)
 
 
 @router.get("", response_model=RunListResponse)
@@ -396,6 +430,80 @@ def cancel_run(
     # write, finish() changes nothing and the response shows how it ended.
     if repo.finish(run, RunStatus.CANCELLED, error="Cancelled by the user."):
         local_keys.pop(run_id)  # a queued BYOK run's key is no longer needed
+    return get_run(request=request, run_id=run_id, identity=identity, db=db)
+
+
+@router.post("/{run_id}/approve", response_model=RunView)
+@limiter.limit(RUN_READ_LIMIT)
+def approve_run(
+    request: Request,
+    run_id: int,
+    payload: ApprovalDecision,
+    identity: Identity = Depends(header_identity),
+    db: Session = Depends(get_db),
+):
+    """Let the paused tool call run (M-23). The run goes back on the queue
+    and continues from its trace; the approved call is the first thing it
+    does. X-Identity header required, as for cancel: a cross-site form must
+    not be able to approve an action."""
+    return _decide(request, run_id, payload, identity, db, approved=True)
+
+
+@router.post("/{run_id}/reject", response_model=RunView)
+@limiter.limit(RUN_READ_LIMIT)
+def reject_run(
+    request: Request,
+    run_id: int,
+    payload: ApprovalDecision,
+    identity: Identity = Depends(header_identity),
+    db: Session = Depends(get_db),
+):
+    """Refuse the paused tool call. It is not carried out; the agent is told
+    and continues without it. To stop the run instead, cancel it."""
+    return _decide(request, run_id, payload, identity, db, approved=False)
+
+
+def _decide(request, run_id: int, payload: ApprovalDecision, identity: Identity, db: Session, *, approved: bool):
+    from sqlalchemy import select
+
+    from app.core.run_queue import BYOK_INTERRUPTED, TRIAL
+    from app.models.run import Run
+    from app.models.step import StepKind
+
+    repo = RunRepository(db, identity=identity.key)
+    _owned_or_404(repo.get(run_id))
+
+    # The row is locked while the decision is checked and written, so two
+    # decisions (two tabs, a double click) cannot both be applied.
+    run = db.scalar(select(Run).where(Run.id == run_id).with_for_update())
+    if run is None or run.status != RunStatus.AWAITING_APPROVAL.value:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail={
+            "message": "This run is not waiting for an approval.", "reason": "not_awaiting_approval"})
+    pending = repo.pending_approval(run_id)
+    if pending is None or pending.idx != payload.step_idx:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail={
+            "message": "That action is no longer the one waiting. Reload the run.", "reason": "stale_approval"})
+
+    if run.mode != TRIAL and local_keys.get(run_id) is None:
+        # A BYOK run can only continue in the process that holds its key, and
+        # that process has restarted since the run paused.
+        db.rollback()
+        repo.finish(run, RunStatus.FAILED, error=BYOK_INTERRUPTED)
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail={
+            "message": BYOK_INTERRUPTED, "reason": "key_lost"})
+
+    # Status and the decision step commit together (add_step commits).
+    run.status = RunStatus.CREATED.value
+    run.heartbeat_at = datetime.now(UTC)      # queued now, for the queue's age limit
+    RunRepository(db, identity=UNSCOPED).add_step(
+        run, StepKind.APPROVAL.value, tool_name=pending.tool_name,
+        output={"decision": "approved" if approved else "rejected",
+                "note": payload.note, "call_idx": pending.idx},
+    )
+    from app.agent.worker import dispatcher
+    dispatcher.wake()
     return get_run(request=request, run_id=run_id, identity=identity, db=db)
 
 
@@ -471,11 +579,13 @@ async def stream_run(
             run = repo.get(run_id)
             if run is None:
                 return {"gone": True}
+            pending = _pending_view(repo, run)
             return {
                 "meta": {"run_id": run.id, "goal": run.goal, "status": run.status,
                          "provider": run.provider_name, "model": run.model},
                 "steps": [_summarise_step(s) for s in repo.steps(run_id) if s.idx > after_idx],
                 "done": run.status if run.status in terminal else None,
+                "awaiting": pending.model_dump() if pending else None,
                 "answer": run.final_answer,
                 "error": run.error,
             }
@@ -514,6 +624,13 @@ async def stream_run(
             if state["done"]:
                 yield _sse("done", {"status": state["done"], "answer": state["answer"],
                                     "error": state["error"]})
+                return
+
+            if state["awaiting"]:
+                # Paused for a person (M-23): nothing will happen until they
+                # decide, so the stream ends rather than idling to a timeout.
+                # The client opens a new one after approving or rejecting.
+                yield _sse("awaiting_approval", state["awaiting"])
                 return
 
             if not state["steps"]:

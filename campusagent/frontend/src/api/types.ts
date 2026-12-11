@@ -30,6 +30,7 @@ export type StepKind =
   | "tool_call"
   | "observation"
   | "reflection"
+  | "approval"
   | "final"
   | "error";
 
@@ -62,6 +63,8 @@ export interface StoredStep {
   idx: number;
   kind: StepKind;
   tool_name: string | null;
+  /** A tool call's arguments. */
+  input?: Record<string, unknown> | null;
   output: Record<string, unknown> | null;
   error: string | null;
 }
@@ -80,7 +83,17 @@ export interface RunDetail {
   completion_tokens: number;
   elapsed_seconds: number | null;
   created_at: string | null;
+  /** Set while status is `awaiting_approval`: the exact call waiting. */
+  pending_approval?: PendingApproval | null;
   steps: StoredStep[];
+}
+
+/** A tool call the run paused on (M-23). Approving runs exactly this tool
+ *  with exactly these arguments. */
+export interface PendingApproval {
+  step_idx: number;
+  tool: string | null;
+  arguments: Record<string, unknown> | null;
 }
 
 export interface RunSummary {
@@ -162,7 +175,14 @@ export type RefusalReason =
   | "shutting_down"
   // 401: the stored identity token expired or was signed with a rotated
   // secret. The api client refreshes it and retries once (P1-8).
-  | "identity_invalid";
+  | "identity_invalid"
+  // 403: a state-changing request (cancel, approve, reject) sent without the
+  // X-Identity header (M-19).
+  | "identity_header_required"
+  // 409 from approve/reject (M-23).
+  | "not_awaiting_approval"
+  | "stale_approval"
+  | "key_lost";
 
 export class ApiError extends Error {
   constructor(

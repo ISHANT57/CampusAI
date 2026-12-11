@@ -95,6 +95,20 @@ export const api = {
   cancelRun: (runId: number) =>
     request<RunDetail>(`/runs/${runId}/cancel`, { method: "POST" }),
 
+  /** M-23. `stepIdx` names the call being decided, so a stale screen cannot
+   *  approve a different call that replaced it (the server answers 409). */
+  approveRun: (runId: number, stepIdx: number, note?: string) =>
+    request<RunDetail>(`/runs/${runId}/approve`, {
+      method: "POST",
+      body: JSON.stringify({ step_idx: stepIdx, note: note || null }),
+    }),
+
+  rejectRun: (runId: number, stepIdx: number, note?: string) =>
+    request<RunDetail>(`/runs/${runId}/reject`, {
+      method: "POST",
+      body: JSON.stringify({ step_idx: stepIdx, note: note || null }),
+    }),
+
   providers: () => request<ProviderInfo[]>("/providers"),
 
   testProvider: (config: ProviderConfig) =>
