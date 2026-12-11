@@ -58,8 +58,9 @@ from app.tools.registry import ToolRegistry
 CASSETTE_DIR = pathlib.Path(__file__).parent / "cassettes"
 REFERENCE_PATH = CASSETTE_DIR / "reference.json"
 
-# The same ceiling for every replay, so a cassette cannot pass only because
-# its run happened to get a bigger budget.
+# The same ceiling and orchestration defaults for every replay and recording,
+# so a cassette cannot pass only because its run got a bigger budget, and a
+# replay does not change with this machine's environment.
 REPLAY_MAX_STEPS = 15
 
 
@@ -182,7 +183,7 @@ class ReplayOutcome:
 
 
 def replay_goal(goal: dict, cassette: Cassette, tools: ToolRegistry | None = None) -> ReplayOutcome:
-    from app.agent.loop import run_agent
+    from app.agent.loop import Orchestration, run_agent
 
     if tools is None:
         from app.tools import registry as default_tools
@@ -195,6 +196,7 @@ def replay_goal(goal: dict, cassette: Cassette, tools: ToolRegistry | None = Non
             db, goal["goal"], provider=provider,
             registry=replay_registry(tools, cassette, divergences),
             budget=RunBudget(max_steps=REPLAY_MAX_STEPS, max_wall_clock_seconds=60),
+            orchestration=Orchestration(),
         )
     finally:
         db.close()
@@ -265,7 +267,7 @@ def recording_registry(base: ToolRegistry, cassette: Cassette) -> ToolRegistry:
 def record_goal(db, goal: dict, resolved, tools: ToolRegistry | None = None) -> Cassette:
     """Run one goal live (real model, real tools) and return its cassette.
     Needs provider keys and a reachable knowledge service."""
-    from app.agent.loop import run_agent
+    from app.agent.loop import Orchestration, run_agent
 
     if tools is None:
         from app.tools import registry as default_tools
@@ -276,7 +278,8 @@ def record_goal(db, goal: dict, resolved, tools: ToolRegistry | None = None) -> 
                         model=resolved.model, recorded_at=datetime.now(UTC).isoformat(timespec="seconds"))
     run_agent(db, goal["goal"], provider=RecordingProvider(resolved.provider, cassette),
               registry=recording_registry(tools, cassette),
-              budget=RunBudget(max_steps=REPLAY_MAX_STEPS, max_wall_clock_seconds=300))
+              budget=RunBudget(max_steps=REPLAY_MAX_STEPS, max_wall_clock_seconds=300),
+              orchestration=Orchestration())
     return cassette
 
 

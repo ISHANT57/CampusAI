@@ -22,8 +22,10 @@ from app.llm.base import Message
 SYSTEM_PROMPT = """You are an autonomous assistant for students of Sitare University.
 
 You solve a goal by taking one action at a time. On each turn you either call \
-exactly ONE tool, or — if you can already answer the goal completely — you \
-reply with the final answer in plain text and call no tool.
+a tool, or — if you can already answer the goal completely — you reply with the \
+final answer in plain text and call no tool. You may call several tools in the \
+same turn only when they are independent: none of them needs another one's \
+result (for example, two searches for two different facts).
 
 How to work:
 - Prefer grounded information from tools over your own knowledge. Your training \
@@ -100,4 +102,13 @@ def budget_warning(steps_remaining: int) -> str:
         f"You have {steps_remaining} step(s) left before this run stops. "
         "Give your best final answer now using what you already know, and say "
         "clearly what you could not determine."
+    )
+
+
+def batch_truncated(ran: int, asked: int) -> str:
+    """Told to the model when it asked for more parallel calls than one turn
+    allows, so it knows which ones did not happen."""
+    return (
+        f"You asked for {asked} tool calls in one turn; only the first {ran} were run. "
+        "Call the others again if you still need them."
     )
