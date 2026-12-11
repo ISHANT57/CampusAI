@@ -142,9 +142,12 @@ jobs:
         # PDF stack) to measure the same chunks as the baseline. Installed
         # here, after the tests, so the test tier keeps its stubs.
         # scripts/_light_imports.py stubs the PDF/OCR libraries it never calls.
+        # NLTK data as in the Dockerfile: unstructured's own download URL
+        # answers 403, and it skips the download when these two are present.
         run: |
           pip install "unstructured[md]==0.15.13"
-          python ../../eval/evalctl.py run --suite brain
+          python -m nltk.downloader -d "$RUNNER_TEMP/nltk_data" punkt_tab averaged_perceptron_tagger_eng
+          NLTK_DATA="$RUNNER_TEMP/nltk_data" python ../../eval/evalctl.py run --suite brain
 
   frontend:
     name: Frontend (types, build)
