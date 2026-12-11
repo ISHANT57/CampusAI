@@ -199,6 +199,12 @@ def test_connection_test_flags_a_model_that_ignores_tools(client, monkeypatch):
 
 # --- F5: cancel -------------------------------------------------------------
 
+def _header(c: TestClient) -> dict:
+    """The X-Identity header the frontend sends. Cancel refuses a cookie alone
+    (M-19: a cross-site form can make the browser send the cookie)."""
+    return {"X-Identity": c.get("/api/v1/identity").json()["token"]}
+
+
 def test_cancel_marks_a_running_run_cancelled(client, fake_resolution):
     from app.core.database import SessionLocal
     from app.models.run import RunStatus
@@ -211,7 +217,7 @@ def test_cancel_marks_a_running_run_cancelled(client, fake_resolution):
     finally:
         db.close()
 
-    body = client.post(f"/api/v1/runs/{run_id}/cancel").json()
+    body = client.post(f"/api/v1/runs/{run_id}/cancel", headers=_header(client)).json()
     assert body["status"] == RunStatus.CANCELLED.value
 
 
@@ -228,11 +234,12 @@ def test_cancelling_a_finished_run_is_not_an_error(client, fake_resolution):
     finally:
         db.close()
 
-    r = client.post(f"/api/v1/runs/{run_id}/cancel")
+    r = client.post(f"/api/v1/runs/{run_id}/cancel", headers=_header(client))
     assert r.status_code == 200
     assert r.json()["status"] == RunStatus.COMPLETED.value
 
 
 def test_cannot_cancel_another_browsers_run(client, fake_resolution):
     run_id = client.post("/api/v1/runs", json={"goal": "not yours"}).json()["run_id"]
-    assert TestClient(app).post(f"/api/v1/runs/{run_id}/cancel").status_code == 404
+    other = TestClient(app)
+    assert other.post(f"/api/v1/runs/{run_id}/cancel", headers=_header(other)).status_code == 404

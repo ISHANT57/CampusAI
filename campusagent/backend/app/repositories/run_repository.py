@@ -17,7 +17,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -122,16 +122,65 @@ class RunRepository:
         answer: str | None = None,
         error: str | None = None,
         cost_usd: Decimal | None = None,
-    ) -> None:
-        run.status = status.value
-        # NULL when the model's price is unknown (M-17): 0 would claim "free".
-        run.cost_usd = cost_usd
-        # The final answer is model-generated and the error often carries
-        # provider context — both can quote a credential.
-        run.final_answer = redact(answer) if answer else None
-        run.error = redact(error) if error else None
-        run.finished_at = datetime.now(UTC)
+    ) -> bool:
+        """Move the run to a terminal status, unless it is already in one.
+
+        Returns True if this call ended the run, False if something else got
+        there first. Then nothing is written, and `run` is reloaded so the
+        caller sees the status that won.
+
+        WHY A CONDITIONAL UPDATE (M-19): two writers can end the same run at the
+        same moment. The cancel endpoint, and the loop finishing its last step.
+        Each read the run as "running" a moment ago. With a plain assignment
+        the later commit wins, so a run the user cancelled could still show up
+        as completed (audit §4.15). `UPDATE ... WHERE status NOT IN (terminal)`
+        is checked again by Postgres after any competing commit, so exactly
+        one of the two writers ends the run.
+        """
+        # Pending changes on `run` (step counters, tokens) go first, so the
+        # reload below cannot throw them away.
+        self.db.flush()
+        terminal = [s.value for s in RunStatus.terminal()]
+        result = self.db.execute(
+            update(Run)
+            .where(Run.id == run.id, Run.status.not_in(terminal))
+            .values(
+                status=status.value,
+                # NULL when the model's price is unknown (M-17): 0 would claim "free".
+                cost_usd=cost_usd,
+                # The final answer is model-generated and the error often
+                # carries provider context — both can quote a credential.
+                final_answer=redact(answer) if answer else None,
+                error=redact(error) if error else None,
+                finished_at=datetime.now(UTC),
+            )
+            .execution_options(synchronize_session=False)
+        )
         self.db.commit()
+        self.db.refresh(run)
+        return result.rowcount == 1
+
+    def record_partial(self, run: Run, answer: str | None, cost_usd: Decimal | None) -> None:
+        """Attach what the agent had to a run that was already ended for it,
+        such as a cancel that arrived while the last step was in flight.
+
+        Neither the status nor the error changes: the user's cancel stands.
+        Only fields that are still empty are filled, so this cannot overwrite
+        what the first writer recorded.
+        """
+        values: dict = {}
+        if answer and not run.final_answer:
+            values["final_answer"] = redact(answer)
+        if cost_usd is not None and run.cost_usd is None:
+            values["cost_usd"] = cost_usd
+        if not values:
+            return
+        self.db.execute(
+            update(Run).where(Run.id == run.id).values(**values)
+            .execution_options(synchronize_session=False)
+        )
+        self.db.commit()
+        self.db.refresh(run)
 
     def recent(self, limit: int = 20, offset: int = 0) -> list[Run]:
         return list(

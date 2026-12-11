@@ -41,7 +41,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
-from app.api.v1.identity_dep import current_identity
+from app.api.v1.identity_dep import current_identity, header_identity
 from app.core.client_ip import client_ip
 from app.core.config import get_settings
 from app.core.database import SessionLocal, get_db
@@ -370,7 +370,7 @@ def list_runs(
 def cancel_run(
     request: Request,
     run_id: int,
-    identity: Identity = Depends(current_identity),
+    identity: Identity = Depends(header_identity),
     db: Session = Depends(get_db),
 ):
     """Stop a running agent.
@@ -392,8 +392,10 @@ def cancel_run(
         # final step.
         return get_run(request=request, run_id=run_id, identity=identity, db=db)
 
-    repo.finish(run, RunStatus.CANCELLED, error="Cancelled by the user.")
-    local_keys.pop(run_id)  # a queued BYOK run's key is no longer needed
+    # Conditional (M-19): if the run finished between the read above and this
+    # write, finish() changes nothing and the response shows how it ended.
+    if repo.finish(run, RunStatus.CANCELLED, error="Cancelled by the user."):
+        local_keys.pop(run_id)  # a queued BYOK run's key is no longer needed
     return get_run(request=request, run_id=run_id, identity=identity, db=db)
 
 

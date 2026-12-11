@@ -184,11 +184,20 @@ def execute_run(
         # would leave the trace inconsistent with what was actually spent.
         # So cancelling takes effect within one step, not instantly.
         db.refresh(run)
-        if run_slots.shutting_down.is_set():
+        if run_slots.shutting_down.is_set() and run.status != RunStatus.CANCELLED.value:
             # A deploy or restart is stopping this process (M-16). Stop at a
             # step boundary. Since M-18 the run goes back on the queue and the
             # next process resumes it from this exact point; only a run that
             # cannot continue (BYOK: its key is not stored) is failed.
+            #
+            # The row is locked and read again first (M-19): a cancel that
+            # commits between the read above and this write must not be turned
+            # back into a queued run that another process then starts.
+            db.refresh(run, with_for_update=True)
+            if run.status in {s.value for s in RunStatus.terminal()}:
+                db.commit()
+                emit("cancelled", {"run_id": run.id})
+                return _ended_elsewhere(repo, run, budget, _best_effort(messages))
             emit("interrupted", {"run_id": run.id})
             requeued = release_for_resume(run)
             if not requeued:
@@ -200,13 +209,11 @@ def execute_run(
                 error=None if requeued else run.error,
                 steps=run.step_count,
             )
-        if run.status == RunStatus.CANCELLED.value:
+        if run.status in {s.value for s in RunStatus.terminal()}:
+            # Ended from outside: the user cancelled it (or, rarely, a reaper
+            # gave up on it). Keep that status and attach what the agent had.
             emit("cancelled", {"run_id": run.id})
-            return _finish(
-                repo, run, budget, RunStatus.CANCELLED,
-                error="Cancelled by the user.",
-                answer=_best_effort(messages),
-            )
+            return _ended_elsewhere(repo, run, budget, _best_effort(messages))
 
         state = budget.check()
         if state is not BudgetState.OK:
@@ -428,7 +435,28 @@ def _finish(
     answer: str | None = None,
     error: str | None = None,
 ) -> RunResult:
-    repo.finish(run, status, answer=answer, error=error, cost_usd=budget.cost_usd)
+    if not repo.finish(run, status, answer=answer, error=error, cost_usd=budget.cost_usd):
+        # Lost the race (M-19): the run was cancelled while this last step was
+        # in flight. The cancel stands; the answer is kept alongside it.
+        return _ended_elsewhere(repo, run, budget, answer)
+    return _result(repo, run, budget, status, answer, error)
+
+
+def _ended_elsewhere(repo: RunRepository, run: Run, budget: RunBudget, answer: str | None) -> RunResult:
+    """The run was already ended by someone else (normally the user's cancel).
+    Report the status that won, and keep the agent's answer if it had one."""
+    repo.record_partial(run, answer, budget.cost_usd)
+    return _result(repo, run, budget, RunStatus(run.status), run.final_answer, run.error)
+
+
+def _result(
+    repo: RunRepository,
+    run: Run,
+    budget: RunBudget,
+    status: RunStatus,
+    answer: str | None,
+    error: str | None,
+) -> RunResult:
     return RunResult(
         run_id=run.id,
         status=status,

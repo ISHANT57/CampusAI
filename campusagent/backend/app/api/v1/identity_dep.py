@@ -115,6 +115,32 @@ def current_identity(request: Request, response: Response) -> Identity:
         return _mint(request, response)
 
 
+IDENTITY_HEADER_REQUIRED = "identity_header_required"
+
+
+def header_identity(request: Request, response: Response) -> Identity:
+    """current_identity for endpoints that CHANGE a run, such as cancel.
+
+    The token must come in the X-Identity header. A cookie alone is refused
+    (M-19, audit §2.5). The cookie is SameSite=None, so a page on any other
+    site can make the browser send it with a plain form POST. A form cannot
+    set a custom header, and a script that tries needs a CORS preflight,
+    which this API only answers for the frontend's origin. So requiring the
+    header stops cross-site requests without a separate CSRF token.
+
+    The frontend already sends X-Identity on every fetch (src/api/client.ts).
+    """
+    if not request.headers.get("X-Identity"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "message": "Send your identity token in the X-Identity header to change a run.",
+                "reason": IDENTITY_HEADER_REQUIRED,
+            },
+        )
+    return current_identity(request, response)
+
+
 class IdentityResponse(BaseModel):
     token: str
 
