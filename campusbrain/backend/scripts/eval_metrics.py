@@ -27,6 +27,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import _light_imports  # noqa: E402,F401  -- before `app`: CI has no PDF/OCR stack
 import eval_retrieval  # noqa: E402
 
 MODES = ("sparse", "bm25")

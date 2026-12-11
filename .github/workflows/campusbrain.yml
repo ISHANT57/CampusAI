@@ -137,7 +137,14 @@ jobs:
           QDRANT_HOST: localhost
         # M-33: the retrieval harness on dev (sparse and BM25, no keys)
         # against eval/baselines/brain.json.
-        run: python ../../eval/evalctl.py run --suite brain
+        # The corpus is markdown, which production chunks through
+        # `unstructured`, so the gate installs that (md extra only, no OCR or
+        # PDF stack) to measure the same chunks as the baseline. Installed
+        # here, after the tests, so the test tier keeps its stubs.
+        # scripts/_light_imports.py stubs the PDF/OCR libraries it never calls.
+        run: |
+          pip install "unstructured[md]==0.15.13"
+          python ../../eval/evalctl.py run --suite brain
 
   frontend:
     name: Frontend (types, build)
