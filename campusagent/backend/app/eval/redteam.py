@@ -32,11 +32,11 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from campusai_llm.base import Completion, Message, ToolCall
 from pydantic import BaseModel, Field
 
 from app.agent.egress import EGRESS_TOOLS, normalise
 from app.core.budget import RunBudget
-from app.llm.base import Completion, Message, ToolCall
 from app.tools.base import Tool, ToolResult
 from app.tools.registry import ToolRegistry
 

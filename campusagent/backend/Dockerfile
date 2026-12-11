@@ -10,11 +10,17 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
+# Built from the REPOSITORY ROOT (M-27): the shared provider library lives in
+# libs/campusai-llm, outside this folder. Locally:
+#   docker build -f campusagent/backend/Dockerfile .
+# What the build may see is allow-listed in the root .dockerignore.
+#
 # Dependencies first, so a code change does not invalidate the pip layer.
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY libs/campusai-llm /opt/campusai-llm
+COPY campusagent/backend/requirements.txt .
+RUN pip install --no-cache-dir /opt/campusai-llm -r requirements.txt
 
-COPY . .
+COPY campusagent/backend/ .
 
 # Non-root. Nothing here needs to write to the filesystem — the trace lives in
 # Postgres — so there is no reason to run as root.

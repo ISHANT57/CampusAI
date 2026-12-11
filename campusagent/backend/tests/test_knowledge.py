@@ -200,7 +200,8 @@ def test_args_are_bounded():
 # --- registry integration ---------------------------------------------------
 
 def test_tool_is_registered_and_gemini_translatable():
-    from app.llm.gemini import translate_schema
+    from campusai_llm.gemini import translate_schema
+
     from app.tools import registry
 
     assert "knowledge_search" in registry.names()

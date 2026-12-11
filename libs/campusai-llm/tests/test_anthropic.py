@@ -8,8 +8,8 @@ which is exactly what surfaced this adapter's absence in the first place.
 import httpx
 import pytest
 
-from app.llm.anthropic import AnthropicProvider
-from app.llm.base import LLMPermanentError, LLMTransientError, Message, ToolSpec
+from campusai_llm.anthropic import AnthropicProvider
+from campusai_llm.base import LLMPermanentError, LLMTransientError, Message, ToolSpec
 
 SEARCH_TOOL = ToolSpec(
     name="knowledge_search",

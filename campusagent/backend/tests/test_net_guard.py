@@ -17,8 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
 import pytest
-
-from app.core.net_guard import NonPublicAddress, is_non_public, pinned_client, resolve_public
+from campusai_llm.net_guard import NonPublicAddress, is_non_public, pinned_client, resolve_public
 
 REAL_GETADDRINFO = socket.getaddrinfo
 SECRET = "INTERNAL-SECRET-169"
@@ -161,7 +160,8 @@ def test_web_read_rebinding_does_not_reach_the_internal_service(
 def test_custom_provider_rebinding_does_not_reach_the_internal_service(
     rebinding_dns, internal_server
 ):
-    from app.llm.base import LLMPermanentError, Message
+    from campusai_llm.base import LLMPermanentError, Message
+
     from app.llm.manager import build_provider
 
     # build_provider validates the base URL: the first (public) answer.

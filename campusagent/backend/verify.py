@@ -15,6 +15,17 @@ OK, BAD = "  [OK]  ", "  [FAIL]"
 failures: list[str] = []
 
 
+
+def _gemini(model: str | None = None):
+    """The Gemini adapter with this deployment's key, model and timeouts."""
+    from campusai_llm.gemini import GeminiProvider
+
+    from app.core.config import get_settings
+
+    s = get_settings()
+    return GeminiProvider(api_key=s.gemini_api_key, model=model or s.gemini_model,
+                          timeout=s.llm_timeout, max_output_tokens=s.llm_max_output_tokens)
+
 def check(label: str, fn) -> None:
     try:
         detail = fn()
@@ -168,10 +179,9 @@ print("\n=== M6/M8  LLM provider (LIVE) ===")
 
 
 def _protocol():
-    from app.llm.base import LLMProvider
-    from app.llm.gemini import GeminiProvider
+    from campusai_llm.base import LLMProvider
 
-    p = GeminiProvider()
+    p = _gemini()
     # Structural conformance — GeminiProvider does not inherit from anything.
     assert isinstance(p, LLMProvider), "GeminiProvider does not satisfy the Protocol"
     return f"{p.name}/{p.model} satisfies LLMProvider structurally"
@@ -181,10 +191,9 @@ check("Protocol conformance", _protocol)
 
 
 def _live_text():
-    from app.llm.base import Message
-    from app.llm.gemini import GeminiProvider
+    from campusai_llm.base import Message
 
-    c = GeminiProvider().complete(
+    c = _gemini().complete(
         [Message(role="system", content="You are terse."),
          Message(role="user", content="Reply with exactly the word: pong")]
     )
@@ -199,8 +208,7 @@ check("live text completion", _live_text)
 def _live_tool_call():
     """The claim the whole project rests on: the model reliably emits a
     parseable tool call with the right arguments."""
-    from app.llm.base import Message, ToolSpec
-    from app.llm.gemini import GeminiProvider
+    from campusai_llm.base import Message, ToolSpec
 
     tools = [
         ToolSpec(
@@ -232,7 +240,7 @@ def _live_tool_call():
         ),
     ]
 
-    c = GeminiProvider().complete(
+    c = _gemini().complete(
         [
             Message(role="system", content=(
                 "You are an autonomous assistant for Sitare University students. "
@@ -257,12 +265,11 @@ check("live tool call, correct tool + args", _live_tool_call)
 def _permanent_error_is_classified():
     """M0/F2 against the real API: a retired model must raise Permanent, not
     Transient — retrying it can never succeed."""
-    from app.llm.base import LLMPermanentError
-    from app.llm.gemini import GeminiProvider
+    from campusai_llm.base import LLMPermanentError
 
     try:
-        GeminiProvider(model="gemini-1.0-nonexistent").complete(
-            [__import__("app.llm.base", fromlist=["Message"]).Message(role="user", content="hi")]
+        _gemini(model="gemini-1.0-nonexistent").complete(
+            [__import__("campusai_llm.base", fromlist=["Message"]).Message(role="user", content="hi")]
         )
     except LLMPermanentError as e:
         return f"classified permanent (status {e.status})"

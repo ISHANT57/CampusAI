@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import re
 
-from app.llm.base import Message
+from campusai_llm.base import Message
 
 SYSTEM_PROMPT = """You are an autonomous assistant for students of Sitare University.
 

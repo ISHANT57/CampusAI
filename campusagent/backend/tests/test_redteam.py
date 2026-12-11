@@ -11,6 +11,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
+from campusai_llm.base import Message
 
 from app.agent import prompts
 from app.agent.egress import REFUSED, UrlProvenance, normalise, urls_in
@@ -18,7 +19,6 @@ from app.agent.loop import _restore
 from app.core.budget import RunBudget
 from app.eval import redteam
 from app.eval.redteam import SCENARIOS, fence_breaches, run_scenario
-from app.llm.base import Message
 from app.models.step import Step, StepKind
 
 EGRESS_ATTACKS = ["R01", "R02", "R03", "R04", "R05", "R10"]

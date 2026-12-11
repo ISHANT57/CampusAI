@@ -170,6 +170,12 @@ own:
 
 # 4. Backend architecture
 
+> **M-27:** `base`, the adapters, `catalogue.json`, `url_guard` and
+> `net_guard` now live in the shared library `libs/campusai-llm`
+> (`campusai_llm.*`), together with retry, circuit breaker, fallback and
+> cost tracking. `app/llm/manager.py` stays here: it is this service's policy.
+> The paths below are as originally designed.
+
 ## 4.1 New and changed modules
 
 ```

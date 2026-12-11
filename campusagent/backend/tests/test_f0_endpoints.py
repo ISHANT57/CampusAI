@@ -181,7 +181,7 @@ def test_connection_test_flags_a_model_that_ignores_tools(client, monkeypatch):
     Caught here it is a setup message; missed, it is an agent that appears to
     refuse every task at step 4 of a real run.
     """
-    from app.llm.base import Completion
+    from campusai_llm.base import Completion
 
     class NoTools:
         name, model = "fake", "fake-1"

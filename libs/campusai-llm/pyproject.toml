@@ -1,0 +1,54 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "campusai-llm"
+version = "0.1.0"
+description = "CampusAI's provider layer: LLM adapters, catalogue, SSRF guards, retry, circuit breaker, fallback, cost."
+requires-python = ">=3.12"
+# Ranges, not pins: both services pin exactly in their own requirements, and
+# they do not pin the same versions (httpx 0.27 vs 0.28, pydantic 2.9 vs 2.14).
+dependencies = [
+    "httpx>=0.27,<0.29",
+    "httpcore>=1.0,<2",
+    "pydantic>=2.9,<3",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.10"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+campusai_llm = ["catalogue.json", "py.typed"]
+
+[tool.ruff]
+line-length = 130
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "W"]
+ignore = ["UP042"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["campusai_llm"]
+
+[tool.mypy]
+python_version = "3.12"
+files = ["src"]
+ignore_missing_imports = true
+check_untyped_defs = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+
+# The adapters build one dict of shared error fields and splat it into each
+# exception with **; mypy cannot check a **dict against per-parameter types
+# without a TypedDict. Narrowed to arg-type, so other errors still surface.
+[[tool.mypy.overrides]]
+module = ["campusai_llm.gemini", "campusai_llm.openai_compatible", "campusai_llm.anthropic"]
+disable_error_code = ["arg-type"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

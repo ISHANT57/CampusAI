@@ -11,7 +11,7 @@ useless to someone who does not know what raised it.
 import httpx
 import pytest
 
-from app.llm.base import LLMPermanentError, parse_json_response
+from campusai_llm.base import LLMPermanentError, parse_json_response
 
 
 def _resp(status: int, body: str) -> httpx.Response:

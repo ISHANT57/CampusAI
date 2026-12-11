@@ -11,6 +11,7 @@ model then answers, the loop used to write COMPLETED over CANCELLED.
 import threading
 
 import pytest
+from campusai_llm.base import Completion, ToolCall, Usage
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
 from sqlalchemy import text
@@ -20,7 +21,6 @@ from app.core.budget import RunBudget
 from app.core.database import SessionLocal
 from app.core.run_queue import claim, local_keys
 from app.core.run_slots import run_slots
-from app.llm.base import Completion, ToolCall, Usage
 from app.main import app
 from app.models.run import Run, RunStatus
 from app.repositories.run_repository import UNSCOPED, RunRepository

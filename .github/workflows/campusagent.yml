@@ -3,11 +3,35 @@ name: CampusAgent CI
 on:
   push:
     branches: [main]
-    paths: ["campusagent/**", ".github/workflows/campusagent.yml"]
+    paths: ["campusagent/**", "libs/campusai-llm/**", ".dockerignore", ".github/workflows/campusagent.yml"]
   pull_request:
-    paths: ["campusagent/**", ".github/workflows/campusagent.yml"]
+    paths: ["campusagent/**", "libs/campusai-llm/**", ".dockerignore", ".github/workflows/campusagent.yml"]
 
 jobs:
+  # The shared provider library (M-27). Its own lint, types and tests, on the
+  # oldest pins a service uses (CampusAgent's httpx 0.27 / pydantic 2.9) and on
+  # the newest the library allows, since CampusBrain will use those (M-28).
+  llm-lib:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        pins: ["httpx==0.27.2 pydantic==2.9.2", "httpx==0.28.1 pydantic==2.14.4"]
+    defaults:
+      run:
+        working-directory: libs/campusai-llm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]" ${{ matrix.pins }}
+      - name: Lint (ruff)
+        run: ruff check .
+      - name: Type check (mypy)
+        run: mypy
+      - name: Test (pytest)
+        run: pytest -q
+
   backend:
     runs-on: ubuntu-latest
     services:
@@ -39,7 +63,7 @@ jobs:
           cache: pip
           cache-dependency-path: campusagent/backend/requirements-dev.txt
 
-      - run: pip install -r requirements-dev.txt
+      - run: pip install ../../libs/campusai-llm -r requirements-dev.txt
 
       - name: Lint (ruff)
         run: ruff check .
@@ -132,5 +156,7 @@ jobs:
       - name: Build backend image
         uses: docker/build-push-action@v6
         with:
-          context: campusagent/backend
+          # Repo root: the image includes libs/campusai-llm (M-27).
+          context: .
+          file: campusagent/backend/Dockerfile
           push: false

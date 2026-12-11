@@ -59,6 +59,17 @@ class Settings(BaseSettings):
     llm_timeout: float = 90.0
     llm_max_output_tokens: int = 1024
 
+    # -- Resilience (M-27, campusai_llm.resilience) --------------------------
+    # Tries of one model call on a transient error (429, 5xx, timeout), with
+    # backoff or the provider's Retry-After. A wait longer than the cap is not
+    # taken: the call fails and the loop decides, inside the run's budget.
+    llm_retry_attempts: int = Field(default=2, ge=1, le=5)
+    llm_retry_max_delay_seconds: float = Field(default=8.0, ge=0)
+    # Consecutive transient failures that open a provider's circuit, and how
+    # long it stays open before one probe call. Per process; per credential.
+    llm_breaker_failures: int = Field(default=5, ge=1)
+    llm_breaker_reset_seconds: float = Field(default=30.0, gt=0)
+
     # -- Project 1 (Knowledge Service) ---------------------------------------
     # Consumed over HTTP only. P2 never touches P1's Postgres, Qdrant, or
     # object storage.
@@ -174,6 +185,12 @@ class Settings(BaseSettings):
     # (M0/F6), so a shared key means a demo day exhausts what you build with —
     # and you find out mid-run.
     hosted_api_key: str = ""
+    # Optional second hosted model (M-27). A NEW trial run starts on it while
+    # the primary's circuit is open; a run never switches model part-way.
+    # Still hosted-only: BYOK never falls back (rule 2). Blank = no fallback.
+    hosted_fallback_provider: str = ""
+    hosted_fallback_model: str = ""
+    hosted_fallback_api_key: str = ""
 
     # -- Trial limits (raise these when upgrading to a paid hosted plan) ------
     trial_runs_per_identity: int = Field(default=2, ge=0)

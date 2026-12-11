@@ -31,6 +31,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Annotated, Any, TypedDict
 
+from campusai_llm.base import LLMProvider, Message, ToolCall
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.errors import GraphRecursionError
@@ -38,7 +39,6 @@ from langgraph.graph import END, START, StateGraph
 
 from app.agent import prompts
 from app.agent.loop import _render_result
-from app.llm.base import LLMProvider, Message, ToolCall
 from app.tools.executor import ToolExecutor
 from app.tools.registry import ToolRegistry
 
@@ -121,7 +121,7 @@ def build_graph(provider: LLMProvider, registry: ToolRegistry, *, max_parallel: 
     # serializer: LangGraph 1.3 warns about unregistered types and says it
     # will refuse them in a future version.
     serde = JsonPlusSerializer(allowed_msgpack_modules=[
-        ("app.llm.base", "Message"), ("app.llm.base", "ToolCall"),
+        ("campusai_llm.base", "Message"), ("campusai_llm.base", "ToolCall"),
     ])
     return graph.compile(checkpointer=InMemorySaver(serde=serde))
 

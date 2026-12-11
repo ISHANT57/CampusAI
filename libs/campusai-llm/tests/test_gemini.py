@@ -7,8 +7,8 @@ offline, and deterministic, or they stop being run.
 import httpx
 import pytest
 
-from app.llm.base import LLMPermanentError, LLMTransientError, Message, ToolSpec
-from app.llm.gemini import GeminiProvider, translate_schema
+from campusai_llm.base import LLMPermanentError, LLMTransientError, Message, ToolSpec
+from campusai_llm.gemini import GeminiProvider, translate_schema
 
 SEARCH_TOOL = ToolSpec(
     name="knowledge_search",

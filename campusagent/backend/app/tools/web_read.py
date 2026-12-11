@@ -33,11 +33,11 @@ from __future__ import annotations
 from urllib.parse import urlparse
 
 import httpx
+from campusai_llm.net_guard import NonPublicAddress, is_non_public, pinned_client, resolve_public
 from pydantic import BaseModel, Field
 from selectolax.parser import HTMLParser
 
 from app.core.config import get_settings
-from app.core.net_guard import NonPublicAddress, is_non_public, pinned_client, resolve_public
 from app.tools.base import ToolResult
 from app.tools.registry import registry
 

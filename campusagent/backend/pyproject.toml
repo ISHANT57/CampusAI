@@ -32,5 +32,5 @@ warn_unused_ignores = true
 # gap, not worth the ceremony — narrowed to arg-type only, so a genuine bug of
 # another kind in these files still surfaces.
 [[tool.mypy.overrides]]
-module = ["app.agent.selector", "app.llm.gemini", "app.llm.openai_compatible", "app.llm.anthropic"]
+module = ["app.agent.selector"]
 disable_error_code = ["arg-type"]

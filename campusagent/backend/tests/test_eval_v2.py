@@ -7,6 +7,7 @@ import copy
 import json
 
 import pytest
+from campusai_llm.base import Completion, Message, ToolCall, Usage
 from pydantic import BaseModel
 
 from app.eval.replay import (
@@ -20,7 +21,6 @@ from app.eval.replay import (
     replay_goal,
 )
 from app.eval.scoring_v2 import MATCHERS, arg_matches, load_goals_v2, score_goal_v2
-from app.llm.base import Completion, Message, ToolCall, Usage
 from app.tools import registry
 from app.tools.base import ToolResult
 from app.tools.registry import ToolRegistry

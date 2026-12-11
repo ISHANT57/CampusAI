@@ -1,0 +1,44 @@
+# campusai-llm
+
+CampusAI's provider layer, shared by CampusAgent (since M-27) and CampusBrain
+(M-28). Plain `httpx` against each vendor's documented API; no vendor SDKs.
+
+| Module | What it does |
+|---|---|
+| `base` | `LLMProvider` protocol, `Message`, `ToolSpec`, `Completion`, `Usage`, and the error classes every adapter raises: `LLMTransientError` (retry), `LLMPermanentError` (fail over or stop), `LLMParseError` (re-prompt). Errors carry `retry_after` when the provider sent one |
+| `gemini`, `openai_compatible`, `anthropic` | Adapters. Three wire formats cover every provider in the catalogue |
+| `catalogue` | `catalogue.json` (providers as data), `provider_entry`, `supports_tools`, `price_for`, `build_provider` |
+| `url_guard`, `net_guard` | SSRF: string checks for user-chosen base URLs, and connections pinned to the address that was checked (no DNS rebinding) |
+| `resilience` | `classify`, `RetryPolicy` (backoff with jitter, honours Retry-After up to a cap), `CircuitBreaker` + `BreakerRegistry` (keyed by credential fingerprint), `ResilientProvider`, `FallbackProvider` |
+| `cost` | `Price` (USD per million tokens; unknown is `None`, never zero), `CostMeter` (totals per provider and model, thread-safe) |
+
+```python
+from campusai_llm.catalogue import build_provider, price_for
+from campusai_llm.cost import CostMeter
+from campusai_llm.resilience import BreakerRegistry, FallbackProvider, ResilientProvider, RetryPolicy, breaker_key
+
+meter, breakers = CostMeter(), BreakerRegistry()
+
+def resilient(name, key, model):
+    return ResilientProvider(
+        build_provider(name, api_key=key, model=model),
+        retry=RetryPolicy(max_attempts=2), meter=meter, price=price_for(name, model),
+        breaker=breakers.get(breaker_key(name, model, api_key=key)),
+    )
+
+llm = FallbackProvider([resilient("gemini", g_key, "gemini-2.5-flash"),
+                        resilient("openrouter", o_key, "openai/gpt-oss-20b:free")])
+```
+
+Application policy (whose key pays, trial limits, which tools a run may use)
+stays in the service.
+
+## Install and test
+
+The services install it from this folder (`pip install ./libs/campusai-llm`
+from the repo root); it is not published.
+
+```
+pip install -e "libs/campusai-llm[dev]"
+cd libs/campusai-llm && ruff check . && mypy && pytest
+```

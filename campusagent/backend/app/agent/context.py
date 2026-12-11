@@ -29,7 +29,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from app.llm.base import Message
+from campusai_llm.base import Message
 
 OBSERVATION_OPEN = "<observation"
 COMPACTED_MARK = "[compacted:"

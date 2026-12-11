@@ -82,8 +82,12 @@ services:
     runtime: docker
     plan: free
     region: singapore
-    rootDir: campusagent/backend
-    dockerfilePath: ./Dockerfile
+    # No rootDir (M-27): a Docker build cannot see files outside rootDir, and
+    # the image needs libs/campusai-llm. So the context is the repo root and
+    # the root .dockerignore allow-lists what the build may read. buildFilter
+    # paths are repo-root-relative, and still limit auto-deploys.
+    dockerContext: .
+    dockerfilePath: ./campusagent/backend/Dockerfile
     # The image's CMD runs `alembic upgrade head` then uvicorn with
     # --timeout-graceful-shutdown 20 (M-16); Render's shutdown delay must
     # be longer than that so in-flight runs are marked interrupted cleanly.
@@ -93,6 +97,8 @@ services:
     buildFilter:
       paths:
         - campusagent/backend/**
+        - libs/campusai-llm/**
+        - .dockerignore
     envVars:
       - key: DATABASE_URL            # a SEPARATE Neon database; scheme postgresql+psycopg://
         sync: false

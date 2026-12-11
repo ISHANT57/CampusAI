@@ -8,6 +8,7 @@ import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from campusai_llm.base import Completion, ToolCall, Usage
 from pydantic import BaseModel
 from sqlalchemy import select, text
 
@@ -24,7 +25,6 @@ from app.core.run_queue import (
     release_for_resume,
 )
 from app.core.run_slots import run_slots
-from app.llm.base import Completion, ToolCall, Usage
 from app.llm.manager import Mode, ResolvedProvider
 from app.models.run import Run, RunStatus
 from app.models.step import StepKind

@@ -31,6 +31,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from campusai_llm.base import Completion, LLMParseError, LLMPermanentError, LLMTransientError, ToolCall, Usage
 from pydantic import BaseModel
 
 from app.agent.loop import Orchestration, run_agent
@@ -45,7 +46,6 @@ from app.eval.replay import (
 )
 from app.eval.scoring_v2 import ReportV2, load_goals_v2, score_goal_v2
 from app.experiments.langgraph_agent import run_langgraph
-from app.llm.base import Completion, LLMParseError, LLMPermanentError, LLMTransientError, ToolCall, Usage
 from app.tools.base import ToolResult
 from app.tools.registry import ToolRegistry
 

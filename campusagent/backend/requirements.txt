@@ -9,6 +9,11 @@
 # which is precisely the dev/prod divergence that produces "works on my machine".
 # Create the venv with:  uv venv --python 3.12 .venv
 
+# --- Shared provider layer (M-27) --------------------------------------------
+# campusai-llm lives in libs/campusai-llm and is installed from that folder,
+# not from an index: the Dockerfile and CI pass it to pip next to this file.
+# Locally, from the repo root:  pip install -e libs/campusai-llm
+
 # --- Web ---------------------------------------------------------------------
 fastapi==0.115.0
 uvicorn[standard]==0.30.6

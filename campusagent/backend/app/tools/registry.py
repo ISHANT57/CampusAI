@@ -12,9 +12,9 @@ import re
 from collections.abc import Callable
 from typing import get_type_hints
 
+from campusai_llm.base import ToolSpec
 from pydantic import BaseModel
 
-from app.llm.base import ToolSpec
 from app.tools.base import Tool, ToolResult
 
 # M0/F7, enforced in code rather than left in a document.

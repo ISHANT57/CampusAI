@@ -14,8 +14,7 @@ from typing import Any
 
 import httpx
 
-from app.core.config import get_settings
-from app.llm.base import (
+from campusai_llm.base import (
     Completion,
     LLMPermanentError,
     LLMTransientError,
@@ -24,6 +23,7 @@ from app.llm.base import (
     ToolSpec,
     Usage,
     parse_json_response,
+    retry_after_seconds,
 )
 
 BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
@@ -66,12 +66,12 @@ class GeminiProvider:
 
     name = "gemini"
 
-    def __init__(self, api_key: str | None = None, model: str | None = None, timeout: float | None = None):
-        s = get_settings()
-        self.api_key = api_key or s.gemini_api_key
-        self.model = model or s.gemini_model
-        self.timeout = timeout or s.llm_timeout
-        self.max_output_tokens = s.llm_max_output_tokens
+    def __init__(self, api_key: str, model: str = "gemini-2.5-flash", timeout: float = 90.0,
+                 max_output_tokens: int = 1024):
+        self.api_key = api_key
+        self.model = model
+        self.timeout = timeout
+        self.max_output_tokens = max_output_tokens
         # One client, reused. Reconnecting per call would add a TLS handshake
         # to each of the 10-15 calls in a run.
         self._client = httpx.Client(timeout=self.timeout)
@@ -137,7 +137,8 @@ class GeminiProvider:
         except Exception:
             detail = response.text[:300]
 
-        kwargs = {"provider": self.name, "model": self.model, "status": response.status_code}
+        kwargs = {"provider": self.name, "model": self.model, "status": response.status_code,
+                  "retry_after": retry_after_seconds(response)}
 
         if any(marker in detail for marker in _PERMANENT_MARKERS):
             raise LLMPermanentError(f"Gemini {response.status_code}: {detail[:200]}", **kwargs)

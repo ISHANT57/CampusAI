@@ -1,0 +1,30 @@
+# The build context is the REPOSITORY ROOT (M-27: the agent image needs
+# libs/campusai-llm, and a Docker build cannot see outside its context).
+# So this file allow-lists: nothing is sent to the builder unless named here.
+# Used by campusagent/backend/Dockerfile (render.yaml, CI). CampusBrain still
+# builds from its own folder until M-28.
+*
+!libs/campusai-llm/
+!campusagent/backend/
+
+# Secrets must never enter the image — Render supplies them as environment
+# variables. An image is a distributable artifact; a key baked into one leaks
+# to anywhere the image goes.
+**/.env
+**/.env.*
+!**/.env.example
+
+**/.venv/
+**/venv/
+**/__pycache__/
+**/*.py[cod]
+**/.pytest_cache/
+**/.mypy_cache/
+**/.ruff_cache/
+**/*.egg-info/
+
+# Not needed at runtime, and they slow the build.
+campusagent/backend/tests/
+campusagent/backend/verify.py
+libs/campusai-llm/tests/
+**/*.md

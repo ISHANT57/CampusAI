@@ -5,12 +5,7 @@ ones that only happen when things go wrong — is reachable deterministically.
 """
 
 import pytest
-from pydantic import BaseModel
-
-from app.agent import prompts
-from app.agent.selector import MIN_OPENING_ANSWER_CHARS, Outcome, next_action
-from app.core.budget import BudgetState, RunBudget
-from app.llm.base import (
+from campusai_llm.base import (
     Completion,
     LLMParseError,
     LLMPermanentError,
@@ -18,6 +13,11 @@ from app.llm.base import (
     ToolCall,
     Usage,
 )
+from pydantic import BaseModel
+
+from app.agent import prompts
+from app.agent.selector import MIN_OPENING_ANSWER_CHARS, Outcome, next_action
+from app.core.budget import BudgetState, RunBudget
 from app.tools.base import ToolResult
 from app.tools.registry import ToolRegistry
 

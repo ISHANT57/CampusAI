@@ -8,6 +8,7 @@ import threading
 import time
 
 import pytest
+from campusai_llm.base import Completion, Message, ToolCall, Usage
 from pydantic import BaseModel
 
 from app.agent import prompts
@@ -16,7 +17,6 @@ from app.agent.loop import Orchestration, execute_run, run_agent
 from app.agent.reflection import FAILURES, UNCITED
 from app.core.budget import RunBudget
 from app.eval.replay import memory_db
-from app.llm.base import Completion, Message, ToolCall, Usage
 from app.models.run import RunStatus
 from app.models.step import StepKind
 from app.repositories.run_repository import UNSCOPED, RunRepository

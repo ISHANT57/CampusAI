@@ -65,7 +65,7 @@ def test_hostname_resolving_to_a_private_ip_is_rejected(monkeypatch):
     resulting address checked.
     """
     monkeypatch.setattr(
-        "app.core.net_guard.socket.getaddrinfo",
+        "campusai_llm.net_guard.socket.getaddrinfo",
         lambda host, port: [(2, 1, 6, "", ("169.254.169.254", 0))],
     )
     with pytest.raises(UnsafeURL, match="non-public"):
@@ -74,7 +74,7 @@ def test_hostname_resolving_to_a_private_ip_is_rejected(monkeypatch):
 
 def test_public_address_is_allowed(monkeypatch):
     monkeypatch.setattr(
-        "app.core.net_guard.socket.getaddrinfo",
+        "campusai_llm.net_guard.socket.getaddrinfo",
         lambda host, port: [(2, 1, 6, "", ("93.184.216.34", 0))],
     )
     assert validate_url("https://example.com/page") == "https://example.com/page"
@@ -86,7 +86,7 @@ def test_unresolvable_host_is_rejected(monkeypatch):
     def boom(*a, **k):
         raise _s.gaierror("nope")
 
-    monkeypatch.setattr("app.core.net_guard.socket.getaddrinfo", boom)
+    monkeypatch.setattr("campusai_llm.net_guard.socket.getaddrinfo", boom)
     with pytest.raises(UnsafeURL, match="resolve"):
         validate_url("https://does-not-exist.invalid/")
 
@@ -104,7 +104,7 @@ def test_a_redirect_into_a_private_range_is_blocked(monkeypatch):
 
     hosts = {"public.example.com": "93.184.216.34", "evil.example.com": "169.254.169.254"}
     monkeypatch.setattr(
-        "app.core.net_guard.socket.getaddrinfo",
+        "campusai_llm.net_guard.socket.getaddrinfo",
         lambda host, port: [(2, 1, 6, "", (hosts.get(host, "8.8.8.8"), 0))],
     )
 
@@ -186,7 +186,7 @@ def test_builtin_fetcher_is_used_when_no_firecrawl_key(monkeypatch):
     from app.core.config import get_settings
 
     monkeypatch.setattr(get_settings(), "firecrawl_api_key", "")
-    monkeypatch.setattr("app.core.net_guard.socket.getaddrinfo",
+    monkeypatch.setattr("campusai_llm.net_guard.socket.getaddrinfo",
                         lambda h, p: [(2, 1, 6, "", ("93.184.216.34", 0))])
 
     called = {"builtin": False, "firecrawl": False}
@@ -202,7 +202,7 @@ def test_firecrawl_is_used_when_the_key_is_set(monkeypatch):
     from app.core.config import get_settings
 
     monkeypatch.setattr(get_settings(), "firecrawl_api_key", "fc-test-key")
-    monkeypatch.setattr("app.core.net_guard.socket.getaddrinfo",
+    monkeypatch.setattr("campusai_llm.net_guard.socket.getaddrinfo",
                         lambda h, p: [(2, 1, 6, "", ("93.184.216.34", 0))])
 
     def handler(request):
@@ -242,7 +242,7 @@ def test_firecrawl_quota_reads_as_unavailable_not_a_bad_url(monkeypatch):
     from app.core.config import get_settings
 
     monkeypatch.setattr(get_settings(), "firecrawl_api_key", "fc-test-key")
-    monkeypatch.setattr("app.core.net_guard.socket.getaddrinfo",
+    monkeypatch.setattr("campusai_llm.net_guard.socket.getaddrinfo",
                         lambda h, p: [(2, 1, 6, "", ("93.184.216.34", 0))])
     monkeypatch.setattr(wr.httpx, "post",
                         lambda url, **kw: httpx.Client(transport=httpx.MockTransport(

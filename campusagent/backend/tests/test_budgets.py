@@ -3,11 +3,11 @@ and a run's cost is recorded -- as NULL when the model's price is unknown."""
 
 from decimal import Decimal
 
+from campusai_llm.base import Completion, ToolCall, Usage
 from pydantic import BaseModel
 
 from app.core.budget import BudgetState, Price, RunBudget
 from app.core.database import SessionLocal
-from app.llm.base import Completion, ToolCall, Usage
 from app.models.run import RunStatus
 from app.repositories.run_repository import UNSCOPED, RunRepository
 from app.tools.base import ToolResult
@@ -143,7 +143,9 @@ def test_catalogue_pricing_is_read_when_present(monkeypatch):
 
     fake = {"p": {"models": [{"id": "x", "pricing": {"input_per_mtok": 0.5,
                                                      "output_per_mtok": 1.5}}]}}
-    monkeypatch.setattr(m, "_catalogue", fake)
+    import campusai_llm.catalogue as lib
+
+    monkeypatch.setattr(lib, "catalogue", lambda: fake)
     assert m.price_for("p", "x") == Price(Decimal("0.5"), Decimal("1.5"))
     assert m.price_for("p", "y") is None
     assert m.price_for("unknown-provider", "x") is None

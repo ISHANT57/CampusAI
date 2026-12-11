@@ -70,13 +70,15 @@ Design docs: [VISION](VISION.md), [PRD](PRD.md), [ARCHITECTURE](ARCHITECTURE.md)
 cd backend
 python3.12 -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
-pip install -r requirements-dev.txt
+pip install -e ../../libs/campusai-llm -r requirements-dev.txt   # shared provider layer (M-27)
 cp .env.example .env               # then fill it in (see below)
 alembic upgrade head
 uvicorn app.main:app --reload      # http://localhost:8000, docs at /docs
 ```
 
-The existing setup uses [uv](https://github.com/astral-sh/uv) as well: `uv venv --python 3.12 .venv` then `uv pip install -r requirements.txt`.
+The existing setup uses [uv](https://github.com/astral-sh/uv) as well: `uv venv --python 3.12 .venv` then `uv pip install -e ../../libs/campusai-llm -r requirements.txt`.
+
+The model adapters, catalogue, SSRF guards, retry, circuit breaker, fallback and cost tracking live in [`libs/campusai-llm`](../libs/campusai-llm/README.md), shared with CampusBrain. `app/llm/manager.py` keeps this service's policy: trial vs BYOK, whose key pays, and the hosted fallback. The Docker image is built from the repo root: `docker build -f campusagent/backend/Dockerfile .`
 
 ### Environment variables
 
@@ -95,6 +97,9 @@ Configuration lives in `backend/app/core/config.py`. The app checks it at startu
 | `GEMINI_API_KEY`, `GEMINI_MODEL` | see above | Gemini credentials and model |
 | `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, `OPENROUTER_ALLOW_FALLBACKS` | see above | OpenRouter credentials, model and upstream pinning |
 | `HOSTED_PROVIDER`, `HOSTED_MODEL`, `HOSTED_API_KEY` | for trial mode | The key behind hosted trial runs (not in `.env.example`) |
+| `HOSTED_FALLBACK_PROVIDER`, `HOSTED_FALLBACK_MODEL`, `HOSTED_FALLBACK_API_KEY` | blank | Optional second hosted model. A new trial run starts on it while the primary's circuit is open; a run never switches part-way, and BYOK never falls back (M-27) |
+| `LLM_RETRY_ATTEMPTS`, `LLM_RETRY_MAX_DELAY_SECONDS` | `2`, `8` | Tries of one model call on 429/5xx/timeout, with backoff or the provider's Retry-After (a longer wait is not taken) |
+| `LLM_BREAKER_FAILURES`, `LLM_BREAKER_RESET_SECONDS` | `5`, `30` | Consecutive transient failures that open a model's circuit (per credential), and how long before one probe call. Hosted circuits show on `/health/deps` |
 | `TAVILY_API_KEY` | for `web_search` | Tavily search |
 | `FIRECRAWL_API_KEY` | | Optional. `web_read` uses Firecrawl instead of the built-in fetcher |
 | `MAX_STEPS`, `MAX_TOKENS_PER_RUN`, `MAX_WALL_CLOCK_SECONDS`, `MAX_CALLS_PER_TOOL`, `MAX_COST_USD_PER_RUN` | | Run budget. The cost ceiling applies only when the model's price is known |

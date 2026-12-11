@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 
+from campusai_llm.base import LLMProvider, Message
 from sqlalchemy.orm import Session
 
 from app.agent import prompts
@@ -29,7 +30,6 @@ from app.agent.selector import Outcome, next_action
 from app.core.budget import BudgetState, RunBudget
 from app.core.run_queue import release_for_resume
 from app.core.run_slots import run_slots
-from app.llm.base import LLMProvider, Message
 from app.llm.manager import Mode, ResolvedProvider, RunContext, resolve
 from app.models.run import Run, RunStatus
 from app.models.step import Step, StepKind

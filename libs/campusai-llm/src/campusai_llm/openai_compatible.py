@@ -20,8 +20,7 @@ from typing import Any
 
 import httpx
 
-from app.core.net_guard import is_non_public, pinned_client
-from app.llm.base import (
+from campusai_llm.base import (
     Completion,
     LLMParseError,
     LLMPermanentError,
@@ -31,7 +30,9 @@ from app.llm.base import (
     ToolSpec,
     Usage,
     parse_json_response,
+    retry_after_seconds,
 )
+from campusai_llm.net_guard import is_non_public, pinned_client
 
 # Classification is by machine-readable `code` FIRST, prose only as a fallback.
 #
@@ -153,7 +154,8 @@ class OpenAICompatibleProvider:
         except Exception:
             detail = response.text[:300]
 
-        kwargs = {"provider": self.name, "model": self.model, "status": response.status_code}
+        kwargs = {"provider": self.name, "model": self.model, "status": response.status_code,
+                  "retry_after": retry_after_seconds(response)}
         lowered = detail.lower()
 
         # Groq validates tool arguments SERVER-SIDE and rejects bad ones with

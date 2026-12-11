@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from urllib.parse import urlparse
 
-from app.core.net_guard import NonPublicAddress, resolve_public
+from campusai_llm.net_guard import NonPublicAddress, resolve_public
 
 ALLOWED_SCHEMES = frozenset({"http", "https"})
 

@@ -34,6 +34,8 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from enum import Enum
 
+from campusai_llm.cost import Price  # noqa: F401  (re-exported: USD per million tokens)
+
 
 class BudgetState(str, Enum):
     OK = "ok"
@@ -41,19 +43,6 @@ class BudgetState(str, Enum):
     TIME_EXHAUSTED = "time_exhausted"
     TOKENS_EXHAUSTED = "tokens_exhausted"
     COST_EXHAUSTED = "cost_exhausted"
-
-
-@dataclass(frozen=True)
-class Price:
-    """USD per million tokens, from the vendor's price list (catalogue.json
-    `pricing`, or the HOSTED_PRICE_* settings for the trial)."""
-
-    input_per_mtok: Decimal
-    output_per_mtok: Decimal
-
-    def cost(self, prompt_tokens: int, completion_tokens: int) -> Decimal:
-        return (Decimal(prompt_tokens) * self.input_per_mtok
-                + Decimal(completion_tokens) * self.output_per_mtok) / Decimal(1_000_000)
 
 
 @dataclass

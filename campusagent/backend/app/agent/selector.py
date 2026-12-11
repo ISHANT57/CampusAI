@@ -18,7 +18,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import Enum
 
-from app.llm.base import (
+from campusai_llm.base import (
     LLMError,
     LLMParseError,
     LLMPermanentError,
@@ -26,6 +26,7 @@ from app.llm.base import (
     Message,
     ToolCall,
 )
+
 from app.tools.registry import ToolRegistry
 
 # Applies ONLY before any tool has run. See the no-tool-call branch below for

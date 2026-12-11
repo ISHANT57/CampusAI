@@ -23,7 +23,7 @@ from typing import Any
 
 import httpx
 
-from app.llm.base import (
+from campusai_llm.base import (
     Completion,
     LLMPermanentError,
     LLMTransientError,
@@ -32,6 +32,7 @@ from app.llm.base import (
     ToolSpec,
     Usage,
     parse_json_response,
+    retry_after_seconds,
 )
 
 BASE_URL = "https://api.anthropic.com/v1/messages"
@@ -120,7 +121,8 @@ class AnthropicProvider:
         except Exception:
             detail = response.text[:300]
 
-        kwargs = {"provider": self.name, "model": self.model, "status": response.status_code}
+        kwargs = {"provider": self.name, "model": self.model, "status": response.status_code,
+                  "retry_after": retry_after_seconds(response)}
         label = f"Anthropic {response.status_code}"
 
         if error_type in _TRANSIENT_TYPES:

@@ -212,7 +212,8 @@ def test_builtin_registry_contents():
 
 
 def test_builtin_specs_are_gemini_translatable():
-    from app.llm.gemini import translate_schema
+    from campusai_llm.gemini import translate_schema
+
     from app.tools import registry
 
     for spec in registry.specs():

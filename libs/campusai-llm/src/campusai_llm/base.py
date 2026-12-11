@@ -120,11 +120,15 @@ class Completion(BaseModel):
 class LLMError(Exception):
     """Base. Carries the provider and model so logs identify the culprit."""
 
-    def __init__(self, message: str, *, provider: str = "", model: str = "", status: int | None = None):
+    def __init__(self, message: str, *, provider: str = "", model: str = "", status: int | None = None,
+                 retry_after: float | None = None):
         super().__init__(message)
         self.provider = provider
         self.model = model
         self.status = status
+        # Seconds the provider asked us to wait (Retry-After, or Gemini's
+        # RetryInfo), when it said. The retry policy honours it, up to a cap.
+        self.retry_after = retry_after
 
 
 class LLMTransientError(LLMError):
@@ -140,6 +144,37 @@ class LLMPermanentError(LLMError):
 class LLMParseError(LLMError):
     """The model answered, but the answer could not be turned into a call.
     Distinct from the above because the fix is a repair prompt, not a retry."""
+
+
+def retry_after_seconds(response: Any) -> float | None:
+    """How long the provider asked us to wait, or None if it did not say.
+
+    Reads the standard `Retry-After` header (seconds; an HTTP date is
+    ignored, it is rare on APIs and clock skew makes it unreliable) and
+    Gemini's `error.details[].retryDelay` ("13s", "0.5s").
+    """
+    header = None
+    try:
+        header = response.headers.get("retry-after")
+    except Exception:
+        header = None
+    if header:
+        try:
+            return max(0.0, float(header))
+        except ValueError:
+            pass
+    try:
+        details = (response.json().get("error") or {}).get("details") or []
+    except Exception:
+        return None
+    for d in details:
+        delay = d.get("retryDelay") if isinstance(d, dict) else None
+        if isinstance(delay, str) and delay.endswith("s"):
+            try:
+                return max(0.0, float(delay[:-1]))
+            except ValueError:
+                continue
+    return None
 
 
 def parse_json_response(response: Any, *, provider: str, model: str) -> dict[str, Any]:
@@ -183,8 +218,13 @@ class LLMProvider(Protocol):
     registration, no base class, no changes here.
     """
 
-    name: str
-    model: str
+    # Read-only: a plain class attribute satisfies this, and so does a
+    # wrapper's property (resilience.py), which forwards the wrapped one.
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def model(self) -> str: ...
 
     def complete(
         self,
@@ -195,7 +235,7 @@ class LLMProvider(Protocol):
         """One turn. Raises LLMTransientError / LLMPermanentError / LLMParseError.
 
         Note what is NOT here: no streaming, no async, no retries, no
-        fallback. Retry and failover are the router's job (deferred to M11),
+        fallback. Retry and failover are resilience.py's job (M-27),
         and a provider that owned them could not be composed with one that did
         not.
         """

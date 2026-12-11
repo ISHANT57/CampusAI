@@ -63,5 +63,12 @@ def health_deps() -> dict:
             "latency_ms": int((time.perf_counter() - started) * 1000),
         }
 
+    # Hosted models' circuits (M-27). Names and states only: nothing about
+    # keys, and never a BYOK user's circuit.
+    from app.llm.manager import breaker_report
+
+    llm = breaker_report()
+    checks["llm"] = {"status": "ok" if all(m["circuit"] == "closed" for m in llm) else "degraded", "models": llm}
+
     overall = "ok" if all(c["status"] == "ok" for c in checks.values()) else "degraded"
     return {"status": overall, "checks": checks}

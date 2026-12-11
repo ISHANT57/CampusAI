@@ -12,21 +12,21 @@ knowledge.py being the only file that knows Project 1 exists.
 
 from __future__ import annotations
 
-import json
-import pathlib
 from dataclasses import dataclass
-from decimal import Decimal
 from enum import Enum
+
+from campusai_llm import catalogue as _lib
+from campusai_llm.base import LLMProvider
+from campusai_llm.cost import CostMeter
+from campusai_llm.resilience import BreakerRegistry, ResilientProvider, RetryPolicy, breaker_key
 
 from app.core.budget import Price, RunBudget
 from app.core.config import get_settings
-from app.llm.anthropic import AnthropicProvider
-from app.llm.base import LLMProvider
-from app.llm.gemini import GeminiProvider
-from app.llm.openai_compatible import OpenAICompatibleProvider
-from app.llm.url_guard import UnsafeProviderURL, validate_provider_url
 
-CATALOGUE_PATH = pathlib.Path(__file__).parent / "catalogue.json"
+# Process-wide (M-27): one circuit per provider, model and credential, and the
+# running totals of every model call this process made.
+BREAKERS = BreakerRegistry()
+METER = CostMeter()
 
 
 class Mode(str, Enum):
@@ -34,14 +34,10 @@ class Mode(str, Enum):
     BYOK = "byok"        # their key, their limits
 
 
-class NoProviderAvailable(Exception):
+class NoProviderAvailable(_lib.ProviderConfigError):
     """Typed so the UI can render the right screen. `reason` distinguishes
     'you are out of trial runs' (a conversion moment) from 'your key is
     invalid' (a fix-it moment) — two very different messages."""
-
-    def __init__(self, message: str, *, reason: str):
-        super().__init__(message)
-        self.reason = reason
 
 
 @dataclass(frozen=True)
@@ -82,57 +78,27 @@ class ResolvedProvider:
     allowed_tools: tuple[str, ...] | None = None
 
 
-# --- catalogue --------------------------------------------------------------
-
-_catalogue: dict | None = None
-
+# --- catalogue (campusai_llm.catalogue; errors re-typed for the UI) ----------
 
 def catalogue() -> dict:
-    global _catalogue
-    if _catalogue is None:
-        _catalogue = json.loads(CATALOGUE_PATH.read_text(encoding="utf-8"))["providers"]
-    return _catalogue
+    return _lib.catalogue()
 
 
 def provider_entry(name: str) -> dict:
-    entry = catalogue().get(name)
-    if entry is None:
-        raise NoProviderAvailable(
-            f"Unknown provider {name!r}. Known: {', '.join(sorted(catalogue()))}.",
-            reason="unknown_provider",
-        )
-    return entry
+    try:
+        return _lib.provider_entry(name)
+    except _lib.ProviderConfigError as e:
+        raise NoProviderAvailable(str(e), reason=e.reason) from e
 
 
 def supports_tools(provider: str, model: str) -> bool | None:
-    """None means the model is not in the catalogue — a custom id, which must
-    be verified by a live connection test rather than assumed (M0/E2: models
-    that accept `tools` and silently ignore them)."""
-    for entry in provider_entry(provider).get("models", []):
-        if entry["id"] == model:
-            return bool(entry.get("supports_tools"))
-    return None
+    provider_entry(provider)
+    return _lib.supports_tools(provider, model)
 
 
 def price_for(provider: str, model: str) -> Price | None:
-    """The model's price from catalogue.json, or None when it has none.
-
-    A model entry may carry
-        "pricing": {"input_per_mtok": 0.10, "output_per_mtok": 0.40,
-                    "source": "<vendor pricing page>", "checked": "YYYY-MM-DD"}
-    copied from the vendor's own pricing page. Entries without it are priced as
-    UNKNOWN, never as free: an absent price is not evidence of zero cost, and
-    the catalogue does not invent numbers (M-17).
-    """
-    try:
-        models = provider_entry(provider).get("models", [])
-    except NoProviderAvailable:
-        return None
-    for entry in models:
-        if entry["id"] == model and entry.get("pricing"):
-            p = entry["pricing"]
-            return Price(Decimal(str(p["input_per_mtok"])), Decimal(str(p["output_per_mtok"])))
-    return None
+    """The model's price from catalogue.json, or None (unknown, never free)."""
+    return _lib.price_for(provider, model)
 
 
 # --- construction -----------------------------------------------------------
@@ -144,59 +110,70 @@ def build_provider(
     model: str | None = None,
     base_url: str | None = None,
 ) -> LLMProvider:
-    """Turn a catalogue entry plus a credential into a working provider.
-
-    The adapter is chosen by data, not by an if-chain over provider names —
-    which is what makes adding Together or Fireworks a catalogue edit.
-    """
-    entry = provider_entry(name)
+    """The bare adapter for a catalogue entry, with this deployment's
+    timeouts and loopback policy. No retries: the connection test uses this
+    directly so a person sees the provider's real answer at once."""
     settings = get_settings()
-
-    resolved_model = model or entry.get("default_model")
-    if not resolved_model:
-        raise NoProviderAvailable(f"No model specified for {name}.", reason="no_model")
-
-    resolved_base = base_url or entry.get("base_url")
-    if not resolved_base:
-        raise NoProviderAvailable(f"No base URL for {name}.", reason="no_base_url")
-
-    # SSRF guard. A custom base URL means WE make a server-side request to a
-    # URL the user chose — see url_guard for why that is the sharpest risk in
-    # this design.
-    allow_loopback = bool(entry.get("requires_loopback", False) and settings.byok_allow_loopback)
-    if base_url or entry.get("allows_custom_base_url"):
-        try:
-            validate_provider_url(resolved_base, allow_loopback=allow_loopback)
-        except UnsafeProviderURL as e:
-            raise NoProviderAvailable(str(e), reason="unsafe_base_url") from e
-
-    if entry.get("requires_key") and not api_key:
-        raise NoProviderAvailable(f"{entry['label']} requires an API key.", reason="missing_key")
-
-    adapter = entry["adapter"]
-    if adapter == "gemini":
-        return GeminiProvider(api_key=api_key, model=resolved_model)
-    if adapter == "openai_compatible":
-        return OpenAICompatibleProvider(
-            name=name,
-            base_url=resolved_base,
-            model=resolved_model,
-            api_key=api_key,
-            auth=entry.get("auth", "bearer"),
-            timeout=settings.llm_timeout,
-            max_output_tokens=settings.llm_max_output_tokens,
-            allow_loopback=allow_loopback,
+    try:
+        return _lib.build_provider(
+            name, api_key=api_key, model=model, base_url=base_url,
+            timeout=settings.llm_timeout, max_output_tokens=settings.llm_max_output_tokens,
+            allow_loopback=settings.byok_allow_loopback,
         )
-    if adapter == "anthropic":
-        return AnthropicProvider(
-            api_key=api_key,
-            model=resolved_model,
-            timeout=settings.llm_timeout,
-            max_output_tokens=settings.llm_max_output_tokens,
-        )
-    # Any future adapter lands here until it exists. Failing loudly beats
-    # silently routing a vendor through an incompatible format.
-    raise NoProviderAvailable(f"Adapter {adapter!r} is not implemented yet.", reason="no_adapter")
+    except _lib.ProviderConfigError as e:
+        raise NoProviderAvailable(str(e), reason=e.reason) from e
+
+
+def _breaker_for(name: str, model: str, *, api_key: str, base_url: str | None):
+    settings = get_settings()
+    BREAKERS.configure(settings.llm_breaker_failures, settings.llm_breaker_reset_seconds)
+    return BREAKERS.get(breaker_key(name, model, base_url=base_url or "", api_key=api_key))
+
+
+def resilient(provider: LLMProvider, name: str, model: str, *, api_key: str,
+              base_url: str | None = None, price: Price | None = None) -> ResilientProvider:
+    """What a run actually calls (M-27): retries transient errors with
+    backoff, refuses fast while the provider's circuit is open, and meters
+    usage. Circuits are per credential, so one person's broken key never
+    blocks anyone else."""
+    settings = get_settings()
+    return ResilientProvider(
+        provider,
+        retry=RetryPolicy(max_attempts=settings.llm_retry_attempts,
+                          max_delay=settings.llm_retry_max_delay_seconds),
+        breaker=_breaker_for(name, model, api_key=api_key, base_url=base_url),
+        meter=METER, price=price,
+    )
+
+
+def hosted_circuit_open(name: str, model: str, api_key: str) -> bool:
+    breaker = BREAKERS.peek(breaker_key(name, model, api_key=api_key))
+    return breaker is not None and breaker.is_open()
+
+
+def breaker_report() -> list[dict]:
+    """Circuit state of the hosted models only, for /health/deps. BYOK
+    circuits are never listed: they belong to individual users."""
+    settings = get_settings()
+    report = []
+    for name, model, key in _hosted_models(settings):
+        breaker = BREAKERS.peek(breaker_key(name, model, api_key=key))
+        report.append({"provider": name, "model": model,
+                       "circuit": breaker.state.value if breaker else "closed"})
+    return report
+
+
+def _hosted_models(settings) -> list[tuple[str, str, str]]:
+    models = []
+    for name, model, key in ((settings.hosted_provider, settings.hosted_model, settings.hosted_api_key),
+                             (settings.hosted_fallback_provider, settings.hosted_fallback_model,
+                              settings.hosted_fallback_api_key)):
+        if name and key:
+            try:
+                models.append((name, model or _lib.provider_entry(name)["default_model"], key))
+            except _lib.ProviderConfigError:
+                continue
+    return models
 
 
 # --- resolution -------------------------------------------------------------
@@ -225,7 +202,8 @@ def resolve(context: RunContext, quota_check=None) -> ResolvedProvider:
         budget = RunBudget.from_settings()
         budget.price = price_for(cfg.provider, model)
         return ResolvedProvider(
-            provider=provider,
+            provider=resilient(provider, cfg.provider, model, api_key=cfg.api_key,
+                               base_url=cfg.base_url, price=budget.price),
             mode=Mode.BYOK,
             budget=budget,
             label=f"{entry['label']} · {model}",
@@ -251,15 +229,21 @@ def resolve(context: RunContext, quota_check=None) -> ResolvedProvider:
                 reason="hosted_unconfigured",
             )
 
-        provider = build_provider(
-            settings.hosted_provider,
-            api_key=settings.hosted_api_key,
-            model=settings.hosted_model,
-        )
-        entry = provider_entry(settings.hosted_provider)
-        model = settings.hosted_model or entry["default_model"]
+        # Primary, or the fallback when the primary's circuit is open (M-27).
+        # Chosen once, here: the whole run uses the model it started on.
+        hosted = _hosted_models(settings)
+        name, model, key = hosted[0] if hosted else (
+            settings.hosted_provider, settings.hosted_model, settings.hosted_api_key)
+        fallback = ""
+        if len(hosted) > 1 and hosted_circuit_open(name, model, key):
+            name, model, key = hosted[1]
+            fallback = " (fallback)"
+        provider = build_provider(name, api_key=key, model=model or None)
+        entry = provider_entry(name)
+        model = model or entry["default_model"]
+        price = _hosted_price(settings, model) if not fallback else price_for(name, model)
         return ResolvedProvider(
-            provider=provider,
+            provider=resilient(provider, name, model, api_key=key, price=price),
             mode=Mode.TRIAL,
             # The reduced budget is attached HERE, not chosen by the loop.
             # The loop must not know it is running a trial.
@@ -269,11 +253,11 @@ def resolve(context: RunContext, quota_check=None) -> ResolvedProvider:
                 max_tokens=settings.trial_max_tokens,
                 max_calls_per_tool=settings.max_calls_per_tool,
                 max_cost_usd=settings.trial_max_cost_usd,
-                price=_hosted_price(settings, model),
+                price=price,
             ),
             allowed_tools=tuple(settings.trial_tool_names),
-            label=f"Trial · {entry['label']} · {model}",
-            provider_name=settings.hosted_provider,
+            label=f"Trial · {entry['label']} · {model}{fallback}",
+            provider_name=name,
             model=model,
         )
 

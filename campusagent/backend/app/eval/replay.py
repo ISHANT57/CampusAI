@@ -48,10 +48,10 @@ import pathlib
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
+from campusai_llm.base import Completion, LLMPermanentError, Message
 from pydantic import BaseModel
 
 from app.core.budget import RunBudget
-from app.llm.base import Completion, LLMPermanentError, Message
 from app.tools.base import Tool, ToolResult
 from app.tools.registry import ToolRegistry
 

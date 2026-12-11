@@ -13,8 +13,10 @@ Two of these matter more than the rest:
 
 import httpx
 import pytest
+from campusai_llm.base import LLMParseError, LLMPermanentError, LLMTransientError, Message, ToolSpec
+from campusai_llm.openai_compatible import OpenAICompatibleProvider
+from campusai_llm.url_guard import UnsafeProviderURL, validate_provider_url
 
-from app.llm.base import LLMParseError, LLMPermanentError, LLMTransientError, Message, ToolSpec
 from app.llm.manager import (
     ByokConfig,
     Mode,
@@ -26,8 +28,6 @@ from app.llm.manager import (
     resolve,
     supports_tools,
 )
-from app.llm.openai_compatible import OpenAICompatibleProvider
-from app.llm.url_guard import UnsafeProviderURL, validate_provider_url
 
 # --- catalogue: providers as data -------------------------------------------
 
@@ -98,7 +98,7 @@ def test_ollama_needs_no_key(monkeypatch):
 
 
 def test_anthropic_adapter_builds():
-    from app.llm.anthropic import AnthropicProvider
+    from campusai_llm.anthropic import AnthropicProvider
 
     p = build_provider("anthropic", api_key="k")
     assert isinstance(p, AnthropicProvider)
@@ -235,7 +235,7 @@ def test_a_domain_pointing_at_metadata_is_rejected(monkeypatch):
     169.254.169.254. Only the resolved address tells the truth.
     """
     monkeypatch.setattr(
-        "app.core.net_guard.socket.getaddrinfo",
+        "campusai_llm.net_guard.socket.getaddrinfo",
         lambda h, p: [(2, 1, 6, "", ("169.254.169.254", 0))],
     )
     with pytest.raises(UnsafeProviderURL, match="non-public address"):
