@@ -57,6 +57,13 @@ BRAIN_PORT=18100
 AGENT_PORT=18101
 BACKUP_DIR=./backups/test
 OBSERVABILITY=$obs
+# The web UIs, on their own ports, built to call this stack's APIs.
+AGENT_UI_PORT=18080
+BRAIN_UI_PORT=18081
+AGENT_PUBLIC_URL=http://localhost:18101
+BRAIN_PUBLIC_URL=http://localhost:18100
+AGENT_CORS_ORIGINS=http://localhost:18080
+BRAIN_CORS_ORIGINS=http://localhost:18081,http://localhost:18080
 ENV
   if [ "$obs" = 1 ]; then echo "OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318" >> "$ENV_FILE"; fi
 
@@ -74,6 +81,7 @@ ENV
   tdc up -d
   wait_http "$AGENT_URL/health"
   echo "test stack up: Brain $BRAIN_URL, agent $AGENT_URL, mock model $MOCK_URL"
+  echo "web: agent UI http://localhost:18080 (landing page; the app is /app), Brain UI http://localhost:18081"
   if [ "$obs" = 1 ]; then
     echo "Jaeger http://localhost:16686, Prometheus http://localhost:9090, Grafana http://localhost:3000"
   fi

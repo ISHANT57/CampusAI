@@ -50,7 +50,7 @@ const FEATURES = [
   {
     icon: Cpu,
     title: "Your model, your choice",
-    body: "Start on the free trial model, bring your own Gemini or OpenAI-compatible key, or run a local model with Ollama. Keys are never stored.",
+    body: "Bring your own Gemini or OpenAI-compatible key, or point it at a local model with Ollama, which needs no key at all. Keys are never stored.",
   },
   {
     icon: ShieldCheck,
@@ -241,7 +241,7 @@ export function Landing() {
                 <Github size={16} /> View on GitHub
               </a>
             </div>
-            <p className="mt-4 text-xs text-[#6f7684]">Free trial model included. No sign-up.</p>
+            <p className="mt-4 text-xs text-[#6f7684]">No sign-up. Bring a free Gemini key, or a local model.</p>
 
             <div className="landing-rise relative mx-auto mt-16 max-w-5xl" style={{ animationDelay: "240ms" }}>
               <div
