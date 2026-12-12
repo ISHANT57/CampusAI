@@ -3,6 +3,7 @@
     python scripts/reconcile_vectors.py            # every org: report only
     python scripts/reconcile_vectors.py --org 1    # one org: report only
     python scripts/reconcile_vectors.py --org 1 --delete-orphans --yes
+    python scripts/reconcile_vectors.py --org 1 --embed-missing
 
 Orphan vectors (a point with no chunk row) can be deleted here. Missing
 vectors (a chunk with no point) are listed with their document ids; fix them
@@ -20,12 +21,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.core.database import SessionLocal  # noqa: E402
 from app.models.organization import Organization  # noqa: E402
+from app.services.vector_backfill import embed_missing  # noqa: E402
 from app.services.vector_reconciliation import delete_orphan_vectors, find_drift  # noqa: E402
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--org", type=int, help="one org id (default: all)")
+    parser.add_argument("--embed-missing", action="store_true",
+                    help="embed chunks that have no vector")
     parser.add_argument("--delete-orphans", action="store_true",
                         help="delete vectors that have no chunk row")
     parser.add_argument("--yes", action="store_true", help="apply (previews by default)")
@@ -37,6 +41,9 @@ def main() -> int:
         all_ok = True
         for org_id in org_ids:
             r = find_drift(db, org_id)
+            if args.embed_missing and r.missing_vector_chunk_ids:
+                print(f"  embedded {embed_missing(db, org_id)} chunk(s) that had no vector")
+                r = find_drift(db, org_id)
             print(f"org {org_id}: {r.chunk_count} chunks, {r.vector_count} vectors, "
                   f"{len(r.orphan_vector_ids)} orphan vectors, "
                   f"{len(r.missing_vector_chunk_ids)} chunks without a vector")

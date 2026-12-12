@@ -68,7 +68,11 @@ def run_migrations_online() -> None:
 
     with connectable.connect() as connection:
         context.configure(
-            connection=connection, target_metadata=target_metadata
+            connection=connection, target_metadata=target_metadata,
+            # Created by app/infrastructure/pgvector_store.py, not by Alembic:
+            # autogenerate must not propose dropping it.
+            include_object=lambda obj, name, type_, reflected, compare_to: not (
+                type_ == "table" and name == "chunk_vectors"),
         )
 
         with context.begin_transaction():

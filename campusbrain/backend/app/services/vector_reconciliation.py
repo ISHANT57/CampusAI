@@ -1,4 +1,4 @@
-"""Find and repair drift between Postgres `chunks` and the Qdrant collection.
+"""Find and repair drift between Postgres `chunks` and the vector store.
 
 P1-3. The two stores are written separately (no distributed transaction), so
 they can disagree:
@@ -27,9 +27,6 @@ from sqlalchemy.orm import Session
 from app.infrastructure import vector_store
 from app.repositories.vector_repository import delete_points
 
-_SCROLL_BATCH = 1000
-
-
 @dataclass
 class DriftReport:
     org_id: int
@@ -45,26 +42,11 @@ class DriftReport:
         return not self.orphan_vector_ids and not self.missing_vector_chunk_ids
 
 
-def _vector_ids(org_id: int) -> set[int]:
-    name = vector_store.collection_name(org_id)
-    client = vector_store.get_client()
-    if not client.collection_exists(name):
-        return set()
-    ids: set[int] = set()
-    offset = None
-    while True:
-        points, offset = client.scroll(name, limit=_SCROLL_BATCH, offset=offset,
-                                       with_payload=False, with_vectors=False)
-        ids.update(int(p.id) for p in points)
-        if offset is None:
-            return ids
-
-
 def find_drift(db: Session, org_id: int) -> DriftReport:
     rows = db.execute(sql_text("SELECT id, document_id FROM chunks WHERE org_id = :o"),
                       {"o": org_id}).all()
     chunk_doc = {int(r[0]): int(r[1]) for r in rows}
-    vectors = _vector_ids(org_id)
+    vectors = vector_store.point_ids(org_id)
     missing = sorted(set(chunk_doc) - vectors)
     return DriftReport(
         org_id=org_id,

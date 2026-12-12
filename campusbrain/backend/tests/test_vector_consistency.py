@@ -1,15 +1,15 @@
 """M-09 / P1-3: Postgres is the source of truth for what search may return,
-and drift between Postgres and Qdrant is found and repaired.
+and drift between Postgres and the vector store is found and repaired.
 
-Integration tier: real Postgres and real Qdrant. Only the query embedding is
-stubbed (a fixed vector, so no Gemini call)."""
+Integration tier: real Postgres, on each real vector store. Only the query
+embedding is stubbed (a fixed vector, so no Gemini call)."""
 
-import os
 import uuid
 from types import SimpleNamespace
 
 import pytest
 
+from app.core.config import settings
 from app.core.database import SessionLocal
 from app.infrastructure import vector_store
 from app.models.chunk import Chunk
@@ -17,19 +17,22 @@ from app.models.document import Document, DocumentStatus
 from app.models.organization import Organization
 from app.services import retrieval_service
 from app.services.vector_reconciliation import delete_orphan_vectors, find_drift
+from tests.vector_backends import BACKENDS
 
-pytestmark = [
-    pytest.mark.integration,
-    pytest.mark.skipif(not os.getenv("QDRANT_HOST") and not os.getenv("QDRANT_URL"),
-                       reason="needs a real Qdrant (set QDRANT_HOST or QDRANT_URL)"),
-]
+pytestmark = pytest.mark.integration
 
 DIM = 4
 VEC = [0.5, 0.5, 0.5, 0.5]
 
 
+@pytest.fixture(params=BACKENDS)
+def backend(request, monkeypatch):
+    monkeypatch.setattr(settings, "vector_backend", request.param)
+    return request.param
+
+
 @pytest.fixture
-def world(monkeypatch):
+def world(monkeypatch, backend):
     """A throwaway org with two real chunks, their vectors, and one ORPHAN
     vector (a point whose chunk row does not exist) carrying stale text."""
     monkeypatch.setattr(vector_store, "get_embedding_provider", lambda: SimpleNamespace(dimension=DIM))
@@ -49,25 +52,19 @@ def world(monkeypatch):
     db.commit()
     org_id, doc_id, chunk_ids = org.id, doc.id, [c.id for c in chunks]
 
-    from qdrant_client.models import PointStruct
-
     vector_store._verified.discard(vector_store.collection_name(org_id))
-    vector_store.ensure_collection(org_id)
     orphan_id = max(chunk_ids) + 100_000
-    points = [PointStruct(id=cid, vector=VEC, payload={
-                  "chunk_id": cid, "document_id": doc_id, "page_number": 1,
-                  "text": "STALE PAYLOAD TEXT"}) for cid in chunk_ids]
-    points.append(PointStruct(id=orphan_id, vector=VEC, payload={
-        "chunk_id": orphan_id, "document_id": doc_id, "page_number": 1,
-        "text": "text of a deleted chunk"}))
-    vector_store.get_client().upsert(vector_store.collection_name(org_id), points=points, wait=True)
+
+    def point(cid, text):
+        return {"chunk_id": cid, "vector": VEC,
+                "payload": {"chunk_id": cid, "document_id": doc_id, "page_number": 1, "text": text}}
+
+    vector_store.upsert(org_id, [point(cid, "STALE PAYLOAD TEXT") for cid in chunk_ids]
+                        + [point(orphan_id, "text of a deleted chunk")])
 
     yield SimpleNamespace(db=db, org_id=org_id, doc_id=doc_id, chunk_ids=chunk_ids, orphan_id=orphan_id)
 
-    name = vector_store.collection_name(org_id)
-    if vector_store.get_client().collection_exists(name):
-        vector_store.get_client().delete_collection(name)
-    vector_store._verified.discard(name)
+    vector_store.delete_collection(org_id)
     db.rollback()
     db.query(Chunk).filter(Chunk.org_id == org_id).delete()
     db.query(Document).filter(Document.org_id == org_id).delete()
@@ -86,10 +83,10 @@ def test_search_serves_postgres_text_not_the_payload(world):
     assert {h["text"] for h in hits} == {"live text 0", "live text 1"}
 
 
-def test_without_db_the_raw_index_is_visible(world):
-    """What callers got before M-09 -- kept only to show the difference."""
+def test_without_db_only_qdrant_can_return_an_orphan(world, backend):
+    """What callers got before M-09. pgvector joins `chunks`, so it cannot."""
     hits = retrieval_service.semantic_search(world.org_id, "q", top_k=5)
-    assert world.orphan_id in {h["chunk_id"] for h in hits}
+    assert (world.orphan_id in {h["chunk_id"] for h in hits}) == (backend == "qdrant")
 
 
 def test_drift_is_reported_and_orphans_repaired(world):

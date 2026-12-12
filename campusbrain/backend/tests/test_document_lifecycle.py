@@ -3,14 +3,13 @@
 Integration tier: real Postgres, Qdrant and S3 (moto). A throwaway org with
 its own admin owns everything created here."""
 
-import os
 import uuid
 from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
-from qdrant_client.models import PointStruct
 
+from app.core.config import settings
 from app.core.database import SessionLocal
 from app.core.security import hash_password
 from app.infrastructure import storage, vector_store
@@ -23,12 +22,9 @@ from app.models.organization import Organization
 from app.models.usage_log import UsageLog
 from app.models.user import User, UserRole
 from app.services import document_lifecycle
+from tests.vector_backends import BACKENDS
 
-pytestmark = [
-    pytest.mark.integration,
-    pytest.mark.skipif(not os.getenv("QDRANT_HOST") and not os.getenv("QDRANT_URL"),
-                       reason="needs real Qdrant and object storage"),
-]
+pytestmark = pytest.mark.integration
 
 client = TestClient(app)
 VEC = [0.5, 0.5, 0.5, 0.5]
@@ -45,8 +41,9 @@ def _login(org_id: int, role: UserRole) -> str:
     return r.json()["access_token"]
 
 
-@pytest.fixture
-def org(monkeypatch):
+@pytest.fixture(params=BACKENDS)
+def org(monkeypatch, request):
+    monkeypatch.setattr(settings, "vector_backend", request.param)
     monkeypatch.setattr(vector_store, "get_embedding_provider", lambda: SimpleNamespace(dimension=4))
     db = SessionLocal()
     o = Organization(name="Lifecycle U", slug=f"life-{uuid.uuid4().hex[:8]}")
@@ -57,11 +54,8 @@ def org(monkeypatch):
     vector_store._verified.discard(vector_store.collection_name(org_id))
     yield SimpleNamespace(id=org_id, token=_login(org_id, UserRole.ADMIN))
 
+    vector_store.delete_collection(org_id)
     db = SessionLocal()
-    name = vector_store.collection_name(org_id)
-    if vector_store.get_client().collection_exists(name):
-        vector_store.get_client().delete_collection(name)
-    vector_store._verified.discard(name)
     for model in (IngestionJob, UsageLog, Chunk, AuditLog):
         db.query(model).filter(model.org_id == org_id).delete(synchronize_session=False)
     db.query(Document).filter(Document.org_id == org_id).delete(synchronize_session=False)
@@ -90,9 +84,7 @@ def _document(org_id: int, *, status=DocumentStatus.PROCESSED, with_file=True,
                     prompt_tokens=1, completion_tokens=0, total_tokens=1))
     db.commit()
     ids = [c.id for c in chunks]
-    vector_store.ensure_collection(org_id)
-    vector_store.get_client().upsert(vector_store.collection_name(org_id), wait=True, points=[
-        PointStruct(id=i, vector=VEC, payload={"chunk_id": i}) for i in ids])
+    vector_store.upsert(org_id, [{"chunk_id": i, "vector": VEC, "payload": {"chunk_id": i}} for i in ids])
     out = SimpleNamespace(id=doc.id, key=key, chunk_ids=ids)
     db.close()
     return out
@@ -103,7 +95,7 @@ def _auth(token: str) -> dict:
 
 
 def _vectors(org_id: int) -> int:
-    return vector_store.get_client().count(vector_store.collection_name(org_id), exact=True).count
+    return len(vector_store.point_ids(org_id))
 
 
 # --- delete -------------------------------------------------------------------------

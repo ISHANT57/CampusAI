@@ -125,6 +125,16 @@ If an API moves to a custom domain, add that origin to `connect-src` in both fil
    - Brain → Environment: delete `SERVICE_API_KEY`. The global key stops working; only per-org keys remain.
    - To rotate later: create a second key, switch the agent, then `DELETE /api/v1/service-keys/{id}` (or `create_service_key.py revoke --prefix ...`) for the old one. Revocation takes effect on the next request.
 
+## Without Qdrant: vectors in Neon
+
+Set `VECTOR_BACKEND=pgvector` on the Brain service and redeploy. `QDRANT_URL` and `QDRANT_API_KEY` are then ignored.
+
+- On start-up the Brain embeds every chunk that has no vector, from the text already in Postgres. No upload and no file storage is needed for this. It uses `GEMINI_API_KEY`; if the quota runs out it logs the error and continues at the next start.
+- The `vector` extension and the `chunk_vectors` table are created on first use. No Alembic migration is involved, so a rollback needs nothing extra.
+- Check: `GET /health/ready` shows `"pgvector": "ok"`.
+- Limit: search compares a question with all of one organization's vectors (no index). That suits thousands of chunks, not hundreds of thousands.
+- `python scripts/reconcile_vectors.py --embed-missing` does the rebuild by hand.
+
 ## Rollback
 
 The old stack was never changed, so rollback means "keep using it". Point users back at the old URLs.

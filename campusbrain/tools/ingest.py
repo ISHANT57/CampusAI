@@ -253,11 +253,9 @@ def recreate_collection_cmd(org_id: int, apply: bool) -> int:
     from app.infrastructure.embeddings.provider import get_embedding_provider
 
     name = vector_store.collection_name(org_id)
-    client = vector_store.get_client()
     configured = get_embedding_provider().dimension
-    if client.collection_exists(name):
-        existing = client.get_collection(name).config.params.vectors.size
-        points = client.count(collection_name=name, exact=True).count
+    existing, points = vector_store.describe(org_id)
+    if existing is not None:
         print(f"\nCollection {name}: {points} vector(s) at {existing}-d; configured: {configured}-d.")
     else:
         print(f"\nCollection {name} does not exist; it will be created at {configured}-d.")

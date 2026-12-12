@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings
 
@@ -111,6 +113,12 @@ class Settings(BaseSettings):
     llm_fallback_provider: str = ""
     llm_fallback_model: str = ""
     llm_fallback_api_key: str = ""
+
+    # Where vectors live: "qdrant" (default), or "pgvector" for this
+    # application's own Postgres (Neon has the extension) with no Qdrant at
+    # all. Switching moves nothing: missing vectors are embedded again from
+    # the chunk text at start-up.
+    vector_backend: Literal["qdrant", "pgvector"] = "qdrant"
 
     # Discrete host/port — self-hosted Qdrant (dev, or the VPS path), no auth.
     qdrant_host: str = "qdrant"

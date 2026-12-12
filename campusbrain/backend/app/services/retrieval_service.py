@@ -50,28 +50,13 @@ def semantic_search(org_id: int, query: str, top_k: int = 5, db: Session | None 
     """
     # Read path: never creates or deletes a collection (M-02). An org that has
     # never uploaded has nothing to search; a dimension mismatch raises.
-    if not vector_store.collection_ready_for_search(org_id):
+    if not vector_store.collection_ready_for_search(org_id, db=db):
         return []
     query_vector = _embed_query(query)
 
     # Over-fetch when filtering, so dropping orphans still leaves top_k.
     limit = top_k * 2 if db is not None else top_k
-    hits = vector_store.get_client().search(
-        collection_name=vector_store.collection_name(org_id),
-        query_vector=query_vector,
-        limit=limit,
-        with_payload=True,
-    )
-    results = [
-        {
-            "score": hit.score,
-            "chunk_id": hit.payload["chunk_id"],
-            "document_id": hit.payload["document_id"],
-            "page_number": hit.payload["page_number"],
-            "text": hit.payload["text"],
-        }
-        for hit in hits
-    ]
+    results = vector_store.search(org_id, query_vector, limit, db=db)
     if db is not None:
         results = _only_live_chunks(db, org_id, results)
     return results[:top_k]

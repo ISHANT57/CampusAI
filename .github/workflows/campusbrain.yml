@@ -23,7 +23,8 @@ jobs:
       # the object-storage paths. Before M-07 only a hand-picked file list ran
       # and the rest was documented as "local only".
       postgres:
-        image: postgres:16-alpine
+        # Postgres 16 with the pgvector extension, so both vector stores are tested.
+        image: pgvector/pgvector:pg16
         env:
           POSTGRES_USER: campusbrain
           POSTGRES_PASSWORD: campusbrain_ci
@@ -124,6 +125,7 @@ jobs:
           STORAGE_ACCESS_KEY: ci
           STORAGE_SECRET_KEY: ci
           QDRANT_HOST: localhost
+          REQUIRE_PGVECTOR: "1"
         # Every test, integration tier included. A skip would hide a gap, so
         # -rs lists any that happen.
         run: pytest -q -rs tests

@@ -1,4 +1,5 @@
 import asyncio
+import threading
 import logging
 import time
 import uuid
@@ -32,7 +33,7 @@ from app.core.dependencies import SearchPrincipal, require_metrics_access
 from app.core.observability import close_caller_scope, configure_logging, current_caller, open_caller_scope, request_id_var
 from app.core.rate_limit import limiter
 from app.infrastructure import storage, vector_store
-from app.services import ingestion_queue
+from app.services import ingestion_queue, vector_backfill
 
 configure_logging(logging.getLevelName(settings.log_level.upper()))
 
@@ -45,6 +46,11 @@ async def lifespan(_app: FastAPI):
     # so a graceful restart never looks like the crash the job queue exists
     # to survive in the first place.
     worker_task = asyncio.create_task(ingestion_queue.run_worker_loop())
+    if settings.vector_backend == "pgvector":
+        # Chunks with no vector (the store was just switched, or a write was
+        # lost) are embedded again. A daemon thread: it must delay neither
+        # start-up nor shutdown, and the next start picks up what is left.
+        threading.Thread(target=vector_backfill.backfill_all, name="vector-backfill", daemon=True).start()
     try:
         yield
     finally:
@@ -205,11 +211,13 @@ def readiness() -> JSONResponse:
         if db is not None:
             db.close()
 
+    # Named for the store in use: "qdrant" or "pgvector".
+    store = settings.vector_backend
     try:
-        vector_store.get_client().get_collections()
-        checks["qdrant"] = "ok"
+        vector_store.ping()
+        checks[store] = "ok"
     except Exception as e:
-        checks["qdrant"] = f"error: {type(e).__name__}"
+        checks[store] = f"error: {type(e).__name__}"
 
     ok, _detail = storage.health_check()
     checks["storage"] = "ok" if ok else "error"
@@ -218,7 +226,7 @@ def readiness() -> JSONResponse:
     # and vectors from Qdrant and never touches a blob. Failing readiness on
     # storage would take chat down for every student because an admin can't
     # upload, which is the wrong trade.
-    critical_ok = checks["postgres"] == "ok" and checks["qdrant"] == "ok"
+    critical_ok = checks["postgres"] == "ok" and checks[store] == "ok"
     return JSONResponse(
         status_code=200 if critical_ok else 503,
         content={"status": "ready" if critical_ok else "degraded", "checks": checks},
