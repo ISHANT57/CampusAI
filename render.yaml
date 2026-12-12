@@ -122,6 +122,11 @@ services:
         sync: false
       - key: HOSTED_API_KEY          # optional: enables the hosted trial. Leave blank for BYOK-only
         sync: false
+      # Without this the service refuses to start unless GEMINI_API_KEY and
+      # OPENROUTER_API_KEY are set, which this blueprint does not ask for:
+      # the web app uses the visitor's key, the trial uses HOSTED_API_KEY.
+      - key: REQUIRE_PROVIDER_KEYS
+        value: "false"
       - key: TAVILY_API_KEY
         sync: false
       - key: FIRECRAWL_API_KEY
