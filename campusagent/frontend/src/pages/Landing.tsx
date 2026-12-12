@@ -40,7 +40,7 @@ const FEATURES = [
   {
     icon: BookOpenCheck,
     title: "Answers with sources",
-    body: "Every answer cites the handbook, policy or notice it came from, down to the section and page. If the documents do not say, it says so.",
+    body: "Every answer cites the handbook, policy or notice it came from, down to the page. If the documents do not say, it says so.",
   },
   {
     icon: Bot,

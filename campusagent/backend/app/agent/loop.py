@@ -24,6 +24,7 @@ from campusai_llm.base import LLMProvider, Message
 from sqlalchemy.orm import Session
 
 from app.agent import prompts
+from app.agent.citations import SourceBook
 from app.agent.context import ObservationDedup, PriorTurn, compact, session_context, tool_output
 from app.agent.egress import UrlProvenance
 from app.agent.reflection import FAILURE_STREAK, FAILURES, UNCITED, failure_note, is_uncited, uncited_note
@@ -208,6 +209,7 @@ def execute_run(
     if run.prompt_version is None:
         repo.set_prompt_version(run, prompts.PROMPT_VERSION)
     dedup = ObservationDedup()
+    sources = SourceBook()  # one number per passage or page, for the whole run
 
     def observe(name: str, result: ToolResult) -> Message:
         """A tool result as the transcript carries it (M-29): cut to the
@@ -234,7 +236,7 @@ def execute_run(
     # and carry on, rather than starting the goal over.
     prior = repo.steps(run.id)
     if prior:
-        restored = _restore(prior, messages, budget, run, provenance, observe=observe)
+        restored = _restore(prior, messages, budget, run, provenance, observe=observe, sources=sources)
         observations, reflections, tools_used = (
             restored.observations, restored.reflections, restored.tools_used,
         )
@@ -247,7 +249,7 @@ def execute_run(
                 # approve/reject requeue a paused run). Pause again.
                 repo.pause_for_approval(run)
                 return _result(repo, run, budget, RunStatus(run.status), None, None)
-            result = _settle(call_step, verdict, executor, budget)
+            result = sources.number(call_step.tool_name or "", _settle(call_step, verdict, executor, budget))
             repo.add_step(
                 run, StepKind.OBSERVATION.value, tool_name=call_step.tool_name,
                 output={"ok": result.ok, "unavailable": result.unavailable,
@@ -463,6 +465,8 @@ def execute_run(
         ]
 
         for i, (call, result) in enumerate(zip(calls, results, strict=True)):
+            # In call order, so the numbers do not depend on which finished first.
+            result = sources.number(call.name, result)
             if i > 0:
                 _record_call(repo, run, decision, calls, i, emit)
             repo.add_step(
@@ -523,7 +527,8 @@ class _Restored:
 
 def _restore(steps: list[Step], messages: list[Message], budget: RunBudget, run: Run,
              provenance: UrlProvenance | None = None, *,
-             observe: Callable[[str, ToolResult], Message] | None = None) -> _Restored:
+             observe: Callable[[str, ToolResult], Message] | None = None,
+             sources: SourceBook | None = None) -> _Restored:
     """Rebuild a resumed run's transcript and budget from its stored steps.
     Mutates `messages` and `budget`.
 
@@ -576,6 +581,8 @@ def _restore(steps: list[Step], messages: list[Message], budget: RunBudget, run:
                 unavailable=bool(output.get("unavailable")), meta=output.get("meta") or {},
             )
             name = call.tool_name or step.tool_name or "unknown"
+            if sources is not None:
+                sources.restore(name, result.data, result.meta)
             messages.append(Message(
                 role="assistant", content=prompts.render_action(thought, name, call.input or {}),
             ))

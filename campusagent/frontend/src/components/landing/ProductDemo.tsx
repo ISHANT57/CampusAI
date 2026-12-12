@@ -19,9 +19,9 @@ const ANSWER_PARTS: { text: string; cite?: number }[] = [
   { text: " Repeated unapproved late entries are reported to the Dean of Students." , cite: 2 },
 ];
 const PASSAGES = [
-  { n: 1, source: "Hostel Handbook", where: "§4.2 · p. 12", score: "0.91" },
-  { n: 2, source: "Student Code of Conduct", where: "§7.3 · p. 31", score: "0.84" },
-  { n: 3, source: "Warden's office notice", where: "Aug 2026", score: "0.62" },
+  { n: 1, source: "Hostel Handbook", where: "page 12", score: "0.91" },
+  { n: 2, source: "Student Code of Conduct", where: "page 31", score: "0.84" },
+  { n: 3, source: "Warden's office notice", where: "page 2", score: "0.62" },
 ];
 
 // Timeline, in ms from the start of a loop.

@@ -90,4 +90,24 @@ describe("extractSources", () => {
     expect(source.title).toBe("(untitled)");
     expect(source.url).toBeUndefined();
   });
+
+  it("uses the numbers the model was shown, listing a repeated passage once", () => {
+    const passage = (chunk: number) => ({ text: `passage ${chunk}`, document_id: 7, page_number: 1, chunk_id: chunk });
+    const search = (idx: number, chunks: number[], source_numbers: number[]) =>
+      step({
+        idx,
+        kind: "observation",
+        tool_name: "knowledge_search",
+        output: { ok: true, data: chunks.map(passage), meta: { source_numbers } },
+      });
+
+    // The second search found one new passage and one seen before.
+    const sources = extractSources([search(1, [1, 2], [1, 2]), search(3, [3, 1], [3, 1])]);
+
+    expect(sources.map((s) => [s.index, s.snippet])).toEqual([
+      [1, "passage 1"],
+      [2, "passage 2"],
+      [3, "passage 3"],
+    ]);
+  });
 });
