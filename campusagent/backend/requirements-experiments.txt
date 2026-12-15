@@ -3,4 +3,4 @@
 # tests. M-22: LangGraph version of the agent, for a head-to-head with the
 # hand-written loop. Installs without changing any pin in requirements.txt
 # (checked with `pip install --dry-run` and `pip check`, 2026-12-11).
-langgraph==1.3.2
+langgraph==1.3.3

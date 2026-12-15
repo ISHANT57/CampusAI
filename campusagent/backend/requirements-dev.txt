@@ -4,6 +4,6 @@
 -r requirements.txt
 -r requirements-experiments.txt
 
-ruff==0.16.1
-mypy==2.3.0
+ruff==0.17.7
+mypy==2.4.1
 pip-audit==2.10.1
